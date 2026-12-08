@@ -37,7 +37,10 @@
         <div class="flex items-center gap-2 min-w-0">
           <span class="text-2xl shrink-0">🍜</span>
           <div class="min-w-0">
-            <h1 class="text-lg font-bold tracking-tight text-white leading-tight">食物找尋</h1>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <h1 class="text-lg font-bold tracking-tight text-white leading-tight">食物找尋</h1>
+              <span id="aiModeBadge" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-semibold">2.5連網優先</span>
+            </div>
             <div class="flex items-center gap-1.5 text-xs text-slate-400 flex-wrap mt-0.5">
               <span id="liveClock" class="font-mono text-amber-400 font-semibold">--:--:--</span>
               <button onclick="toggleTimezone()" id="tzBtn" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition">
@@ -91,13 +94,24 @@
     <section id="aiResultBox" class="hidden glass-card rounded-2xl p-4 border-amber-500/40 shadow-xl">
       <div class="flex items-center justify-between mb-2">
         <div class="flex items-center gap-2">
-          <span class="text-lg">✨</span>
-          <h2 class="font-bold text-amber-400 text-sm">AI 即時食物找尋建議</h2>
+          <span id="aiResultIcon" class="text-lg">✨</span>
+          <h2 id="aiResultTitle" class="font-bold text-amber-400 text-sm">AI 即時食物找尋建議</h2>
         </div>
         <button onclick="document.getElementById('aiResultBox').classList.add('hidden')" class="text-slate-400 hover:text-white text-xs px-2 py-1">✕ 關閉</button>
       </div>
       <div id="aiResultContent" class="text-sm text-slate-200 space-y-2.5 leading-relaxed"></div>
     </section>
+
+    <!-- 一鍵顯示所有食物清單主按鈕列 -->
+    <div class="flex items-center gap-2">
+      <button onclick="showAllFoodList()" id="showAllBtn" class="flex-1 py-2.5 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow transition active:scale-[0.99]">
+        <span>📋</span>
+        <span id="showAllBtnText">顯示所有食物清單</span>
+      </button>
+      <button onclick="toggleViewMode()" id="viewModeBtn" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 shrink-0 transition" title="切換完整清單或詳細卡片">
+        🗂️ 卡片檢視
+      </button>
+    </div>
 
     <!-- 狀態篩選列 -->
     <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -111,21 +125,16 @@
     <!-- 地區篩選列 -->
     <div id="regionBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
 
-    <!-- 搜尋框與檢視模式切換 -->
-    <div class="flex items-center gap-2">
-      <div class="relative flex-1">
-        <input type="text" id="searchInput" autocomplete="off" oninput="renderList()" placeholder="搜尋店名、日文名稱、地區或備註..." class="w-full bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500" />
-        <span class="absolute left-3 top-2.5 text-slate-400 text-sm">🔍</span>
-      </div>
-      <button onclick="toggleViewMode()" id="viewModeBtn" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 shrink-0 transition" title="切換卡片或完整清單檢視">
-        📋 完整清單
-      </button>
+    <!-- 搜尋框 -->
+    <div class="relative">
+      <input type="text" id="searchInput" autocomplete="off" oninput="renderList()" placeholder="搜尋店名、日文名稱、地區或備註..." class="w-full bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500" />
+      <span class="absolute left-3 top-2.5 text-slate-400 text-sm">🔍</span>
     </div>
 
     <!-- 清單筆數統計與快速重置列 -->
     <div class="flex items-center justify-between text-xs text-slate-400 px-0.5">
       <span id="listCountLabel">載入中...</span>
-      <button onclick="resetAllFilters()" id="resetFilterBtn" class="hidden text-amber-400 hover:text-amber-300 underline font-semibold">顯示全部筆數</button>
+      <button onclick="showAllFoodList()" id="resetFilterBtn" class="hidden text-amber-400 hover:text-amber-300 underline font-semibold">清除篩選看全部</button>
     </div>
 
     <!-- 餐廳卡片 / 完整清單容器 -->
@@ -272,9 +281,9 @@
       </div>
 
       <div>
-        <label class="block text-xs font-semibold text-slate-300 mb-1">2. Gemini API Key（免費層運作，免綁信用卡）</label>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">2. Gemini API Key（免綁信用卡）</label>
         <input type="password" id="cfgApiKey" placeholder="AIzaSy..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500" />
-        <p class="mt-1 text-[11px] text-slate-400">使用免費模型 gemini-3.5-flash-lite；若需確認當日臨時公休，可直接點卡片上的「🔎 查今日公休」。</p>
+        <p class="mt-1 text-[11px] text-slate-400">優先嘗試 gemini-2.5-flash-lite 免費 Google Search 連網；若帳號為新建專案不支援，將自動無縫切換為 gemini-3.5-flash-lite。</p>
       </div>
 
       <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-3 space-y-2">
@@ -316,7 +325,8 @@
     })();
 
     // ====== 2. 狀態與設定管理 ======
-    const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+    const PRIMARY_MODEL = 'gemini-2.5-flash-lite';
+    const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
     const HEADERS = ['id', 'name', 'jpName', 'region', 'proposer', 'hours', 'closedDays', 'googleMapUrl', 'tabelogUrl', 'note', 'votes', 'visited'];
 
     let state = {
@@ -325,7 +335,7 @@
       timezone: localStorage.getItem('ff_tz') || 'Asia/Tokyo',
       simDate: '', // YYYY-MM-DD
       simTime: '', // HH:MM
-      viewMode: localStorage.getItem('ff_view_mode') || 'card', // 'card' | 'compact'
+      viewMode: localStorage.getItem('ff_view_mode') || 'compact',
       items: JSON.parse(localStorage.getItem('ff_items') || '[]'),
       statusFilter: 'all',
       regionFilter: 'all',
@@ -353,6 +363,18 @@
       }
     })();
 
+    function setAiModeBadge(mode) {
+      const badge = document.getElementById('aiModeBadge');
+      if (!badge) return;
+      if (mode === 'web25') {
+        badge.textContent = '🌐 2.5 連網中';
+        badge.className = 'text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold';
+      } else if (mode === 'fallback35') {
+        badge.textContent = '✨ 3.5 免費備援';
+        badge.className = 'text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-semibold';
+      }
+    }
+
     function showToast(msg, type = 'info') {
       const el = document.getElementById('toast');
       el.textContent = msg;
@@ -362,7 +384,7 @@
       else el.className += 'bg-slate-800/95 border-amber-500/60 text-amber-100';
       el.classList.remove('hidden');
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 5000);
+      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 5200);
     }
 
     function escapeHtml(str) {
@@ -502,7 +524,6 @@
       renderList();
     }
 
-    // 解析單一段落的日期條件（支援「12/12起」、「12/12才開始營業」、「12/12-3/31」、「~3/31止」）
     function checkSegmentDateRule(seg, curM, curD) {
       const curMd = curM * 100 + curD;
 
@@ -673,7 +694,6 @@
       );
     }
 
-    // 容錯讀取欄位（忽略標題列大小寫與前後空白）
     function pickField(row, candidates) {
       const normalized = {};
       Object.keys(row || {}).forEach(k => {
@@ -702,7 +722,17 @@
         if (!Array.isArray(data)) throw new Error('回傳格式非陣列');
 
         state.items = data.map((row, idx) => {
-          const name = pickField(row, ['name', '店名', '餐廳名稱', 'title']) || pickField(row, ['jpName', '日文原名', '日文店名']);
+          let name = pickField(row, ['name', '店名', '餐廳名稱', 'title']) || pickField(row, ['jpName', '日文原名', '日文店名']);
+          if (!name) {
+            const fallbackVal = Object.entries(row || {}).find(([k, v]) =>
+              String(k).trim().toLowerCase() !== 'id' &&
+              v !== null && v !== undefined &&
+              String(v).trim() !== '' &&
+              isNaN(Number(v))
+            );
+            if (fallbackVal) name = String(fallbackVal[1]).trim();
+          }
+
           const visitedRaw = pickField(row, ['visited', '已吃', '已攻略']);
           return {
             id: pickField(row, ['id']) || String(Date.now() + idx),
@@ -835,40 +865,8 @@
       input.focus();
     }
 
-    // ====== 6. Gemini API 呼叫（強制 JSON 模式，免費層 gemini-3.5-flash-lite） ======
-    async function callGeminiJson(prompt) {
-      if (!state.apiKey) {
-        openSettingsModal();
-        throw new Error('請先在「連線設定」填入 Gemini API Key');
-      }
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: 'application/json'
-          }
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error?.message || `HTTP ${res.status}`);
-      }
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const rawText = parts
-        .filter(p => !p.thought && typeof p.text === 'string')
-        .map(p => p.text)
-        .join('')
-        .trim();
-
-      if (!rawText) {
-        const reason = data?.candidates?.[0]?.finishReason || '無回傳內容';
-        throw new Error(`AI 未回傳文字 (${reason})`);
-      }
-
+    // ====== 6. Gemini API 呼叫（2.5-flash-lite 連網優先 + 3.5-flash-lite 自動備援） ======
+    function extractAndParseJson(rawText) {
       const cleaned = rawText
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```$/i, '')
@@ -877,12 +875,97 @@
       try {
         return JSON.parse(cleaned);
       } catch (e) {
-        const fallback = cleaned.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
-        if (fallback) {
-          return JSON.parse(fallback[1]);
+        const objIdx = cleaned.indexOf('{');
+        const arrIdx = cleaned.indexOf('[');
+        let startIdx = -1;
+        let endChar = '';
+        if (objIdx !== -1 && (arrIdx === -1 || objIdx < arrIdx)) {
+          startIdx = objIdx;
+          endChar = '}';
+        } else if (arrIdx !== -1) {
+          startIdx = arrIdx;
+          endChar = ']';
+        }
+        if (startIdx !== -1) {
+          const endIdx = cleaned.lastIndexOf(endChar);
+          if (endIdx > startIdx) {
+            return JSON.parse(cleaned.slice(startIdx, endIdx + 1));
+          }
         }
         throw new Error(`AI 回傳格式異常：${cleaned.slice(0, 60)}`);
       }
+    }
+
+    async function requestGeminiEndpoint(modelName, prompt, useGoogleSearch) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
+      const body = {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.2 }
+      };
+
+      if (useGoogleSearch) {
+        body.tools = [{ google_search: {} }];
+      } else {
+        body.generationConfig.responseMimeType = 'application/json';
+      }
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const err = new Error(data?.error?.message || `HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+
+      const candidate = data?.candidates?.[0];
+      const parts = candidate?.content?.parts || [];
+      const rawText = parts
+        .filter(p => !p.thought && typeof p.text === 'string')
+        .map(p => p.text)
+        .join('')
+        .trim();
+
+      if (!rawText) {
+        const reason = candidate?.finishReason || '無回傳內容';
+        throw new Error(`AI 未回傳文字 (${reason})`);
+      }
+
+      const parsed = extractAndParseJson(rawText);
+      const gm = candidate?.groundingMetadata;
+      const hasWebSearch = Boolean(
+        gm && (
+          (Array.isArray(gm.webSearchQueries) && gm.webSearchQueries.length > 0) ||
+          (Array.isArray(gm.groundingChunks) && gm.groundingChunks.length > 0)
+        )
+      );
+
+      return { data: parsed, grounded: useGoogleSearch && hasWebSearch, model: modelName };
+    }
+
+    async function callGeminiSmart(prompt, onFallbackNotify) {
+      if (!state.apiKey) {
+        openSettingsModal();
+        throw new Error('請先在「連線設定」填入 Gemini API Key');
+      }
+
+      // 第一順位：嘗試 gemini-2.5-flash-lite + Google Search 免費連網
+      try {
+        const primaryRes = await requestGeminiEndpoint(PRIMARY_MODEL, prompt, true);
+        setAiModeBadge('web25');
+        return primaryRes;
+      } catch (primaryErr) {
+        console.warn(`[Gemini] ${PRIMARY_MODEL} 連網未啟用或受限 (${primaryErr.status || ''}): ${primaryErr.message}，自動切換至 ${FALLBACK_MODEL}`);
+        if (typeof onFallbackNotify === 'function') onFallbackNotify();
+      }
+
+      // 第二順位：無縫切換回 gemini-3.5-flash-lite 免費標準模式
+      const fallbackRes = await requestGeminiEndpoint(FALLBACK_MODEL, prompt, false);
+      setAiModeBadge('fallback35');
+      return fallbackRes;
     }
 
     async function autoFillWithAI() {
@@ -912,21 +995,26 @@
           document.getElementById('fName').value = name.split('·')[0].trim();
         }
 
-        btn.innerHTML = '<span>⏳ AI 補齊中...</span>';
-        const prompt = `請針對以下餐廳線索提供標準資訊，並回傳 JSON 物件：
+        btn.innerHTML = '<span>🌐 2.5 連網查店中...</span>';
+        const prompt = `請針對以下餐廳線索查詢並提供標準營業資訊，並只回傳純 JSON 物件（不要加 markdown 標記或額外說明文字）：
 餐廳線索：${JSON.stringify(name)}
 補充描述：${JSON.stringify(extraDesc || '無')}
 地區提示：${JSON.stringify(region || '請從線索中的地址或知名分店判斷')}
 
 請輸出包含以下 6 個字串欄位的 JSON 物件：
-- "cleanName": 簡潔易讀的繁體中文或常用店名（去除地址與分隔符號，只保留純店名）
-- "jpName": 官方日文店名（若為台灣或非日本餐廳則填寫繁體中文全名）
-- "region": 所在城市或主要商圈（例如：札幌、小樽、比羅夫、新莊、台北）
-- "hours": 常見營業時間（24小時制。若該店為滑雪場或季節限定營業，請在前方標註起始日期如 "12/12起 10:00-15:30"；若平假日不同請用 "平日 11:30-14:30, 17:00-21:00 | 六日 11:00-22:00" 格式）
-- "closedDays": 常見公休日（例如：週三、無休）
-- "note": 一句話必點招牌菜、排隊提醒或季節營業注意事項`;
+{
+  "cleanName": "簡潔易讀的繁體中文或常用店名（去除地址與分隔符號，只保留純店名）",
+  "jpName": "官方日文店名（若為台灣或非日本餐廳則填寫繁體中文全名）",
+  "region": "所在城市或主要商圈（例如：札幌、小樽、比羅夫、俱知安、台北）",
+  "hours": "最新營業時間（24小時制。若該店為滑雪場或季節限定營業，請務必在前方標註起始日期如 12/12起 10:00-15:30；若平假日不同請用 平日 11:30-14:30, 17:00-21:00 | 六日 11:00-22:00 格式）",
+  "closedDays": "最新公休日（例如：週三、無休）",
+  "note": "一句話必點招牌菜、排隊提醒或季節營業注意事項"
+}`;
 
-        const info = await callGeminiJson(prompt);
+        const res = await callGeminiSmart(prompt, () => {
+          btn.innerHTML = '<span>✨ 切換 3.5 補齊中...</span>';
+        });
+        const info = res.data;
 
         if (info.cleanName) {
           document.getElementById('fName').value = info.cleanName;
@@ -937,7 +1025,12 @@
         if (info.closedDays && !document.getElementById('fClosedDays').value) document.getElementById('fClosedDays').value = info.closedDays;
         if (info.note && !document.getElementById('fNote').value) document.getElementById('fNote').value = info.note;
 
-        showToast('✨ AI 已自動補齊店家資訊，請確認後儲存', 'success');
+        showToast(
+          res.grounded
+            ? '🌐 已透過 Gemini 2.5 連網查得最新營業資訊，請確認後儲存'
+            : '✨ 已自動切換 3.5 免費模式補齊資料（未連網，請核對季節時間）',
+          'success'
+        );
       } catch (err) {
         showToast(`AI 查詢失敗：${err.message}`, 'error');
       } finally {
@@ -954,7 +1047,7 @@
       const btn = document.getElementById('aiRadarBtn');
       const oldHtml = btn.innerHTML;
       btn.disabled = true;
-      btn.innerHTML = '<span>⏳ AI 分析現在能吃什麼...</span>';
+      btn.innerHTML = '<span>🌐 2.5 連網分析中...</span>';
 
       const t = getTargetTimeInfo();
       const tzName = state.timezone === 'Asia/Tokyo' ? '日本時間 (JST)' : '台灣時間 (CST)';
@@ -985,13 +1078,29 @@
 位置條件：${locInfo}
 候選清單：${JSON.stringify(candidates)}
 
-請回傳一個 JSON 陣列，每個元素包含 "id"（對應清單中的 id）與 "reason"（推薦原因，說明為何適合目前日期時間與地點、距離打烊時間或必點亮點）。`;
+請只回傳一個純 JSON 陣列（不要加 markdown 標記或額外說明文字），格式如下：
+[
+  {
+    "id": "對應清單中的 id",
+    "reason": "推薦原因（說明為何適合目前日期時間與地點、距離打烊時間或必點亮點）"
+  }
+]`;
 
-        const picks = await callGeminiJson(prompt);
+        const res = await callGeminiSmart(prompt, () => {
+          btn.innerHTML = '<span>✨ 切換 3.5 分析中...</span>';
+        });
+        const picks = res.data;
         const list = Array.isArray(picks) ? picks : (picks.recommendations || []);
 
         const box = document.getElementById('aiResultBox');
+        const iconEl = document.getElementById('aiResultIcon');
+        const titleEl = document.getElementById('aiResultTitle');
         const content = document.getElementById('aiResultContent');
+
+        iconEl.textContent = res.grounded ? '🌐' : '✨';
+        titleEl.textContent = res.grounded
+          ? 'AI 即時食物找尋建議（Gemini 2.5 連網查證）'
+          : 'AI 即時食物找尋建議（Gemini 3.5 免費模式）';
 
         if (!list.length) {
           content.innerHTML = `<p class="text-slate-300">目前時段清單中沒有明確營業中的店家，建議放寬地區篩選或查看居酒屋／24小時選項。</p>`;
@@ -1052,7 +1161,28 @@
       );
     }
 
-    // ====== 8. 列表渲染與檢視切換 ======
+    // ====== 8. 列表渲染與一鍵顯示所有食物清單 ======
+    function showAllFoodList() {
+      state.statusFilter = 'all';
+      state.regionFilter = 'all';
+      state.viewMode = 'compact';
+      localStorage.setItem('ff_view_mode', 'compact');
+
+      const searchEl = document.getElementById('searchInput');
+      if (searchEl) searchEl.value = '';
+
+      document.querySelectorAll('.filter-tab').forEach(btn => {
+        const active = btn.dataset.filter === 'all';
+        btn.className = active
+          ? 'filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500 text-slate-950 shrink-0 transition'
+          : 'filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition';
+      });
+
+      updateViewModeBtn();
+      renderAll();
+      showToast(`📋 已顯示所有食物清單（共 ${state.items.length} 筆）`, 'success');
+    }
+
     function toggleViewMode() {
       state.viewMode = state.viewMode === 'card' ? 'compact' : 'card';
       localStorage.setItem('ff_view_mode', state.viewMode);
@@ -1063,7 +1193,7 @@
     function updateViewModeBtn() {
       const btn = document.getElementById('viewModeBtn');
       if (!btn) return;
-      btn.textContent = state.viewMode === 'card' ? '📋 完整清單' : '🗂️ 卡片檢視';
+      btn.textContent = state.viewMode === 'card' ? '📋 列表檢視' : '🗂️ 卡片檢視';
     }
 
     function setStatusFilter(filter) {
@@ -1079,14 +1209,6 @@
 
     function setRegionFilter(region) {
       state.regionFilter = region;
-      renderAll();
-    }
-
-    function resetAllFilters() {
-      state.statusFilter = 'all';
-      state.regionFilter = 'all';
-      document.getElementById('searchInput').value = '';
-      setStatusFilter('all');
       renderAll();
     }
 
@@ -1107,6 +1229,8 @@
       const container = document.getElementById('restaurantList');
       const countLabel = document.getElementById('listCountLabel');
       const resetBtn = document.getElementById('resetFilterBtn');
+      const showAllBtn = document.getElementById('showAllBtn');
+      const showAllBtnText = document.getElementById('showAllBtnText');
 
       let filtered = state.items.map(item => ({ item, status: evaluateOpenStatus(item) }));
 
@@ -1135,9 +1259,20 @@
 
       const total = state.items.length;
       const shown = filtered.length;
+      const isShowingAll = (shown === total && state.statusFilter === 'all' && state.regionFilter === 'all' && !kw);
+
+      if (showAllBtnText) {
+        showAllBtnText.textContent = `顯示所有食物清單（共 ${total} 筆）`;
+      }
+      if (showAllBtn) {
+        showAllBtn.className = isShowingAll && state.viewMode === 'compact'
+          ? 'flex-1 py-2.5 px-3.5 rounded-xl bg-amber-500/20 border border-amber-500 text-amber-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow transition active:scale-[0.99]'
+          : 'flex-1 py-2.5 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow transition active:scale-[0.99]';
+      }
+
       countLabel.textContent = shown === total
-        ? `共 ${total} 筆餐廳清單`
-        : `目前顯示 ${shown} / ${total} 筆`;
+        ? `目前顯示全部 ${total} 筆食物清單`
+        : `目前篩選顯示 ${shown} / ${total} 筆`;
 
       if (shown < total) {
         resetBtn.classList.remove('hidden');
@@ -1150,13 +1285,12 @@
           <div class="glass-card rounded-2xl p-8 text-center space-y-2">
             <p class="text-3xl">🍽️</p>
             <p class="text-sm font-semibold text-slate-300">目前沒有符合條件的食物清單</p>
-            <p class="text-xs text-slate-400">點右下角「＋ 新增食物」開始建立，或點擊上方「顯示全部筆數」</p>
+            <p class="text-xs text-slate-400">點上方「📋 顯示所有食物清單」查看全部，或點右下角「＋ 新增食物」</p>
           </div>
         `;
         return;
       }
 
-      // 完整清單一覽模式（緊湊條列，一次看全部）
       if (state.viewMode === 'compact') {
         container.className = 'glass-card rounded-2xl divide-y divide-slate-800/90 overflow-hidden';
         container.innerHTML = filtered.map(({ item, status }, idx) => `
@@ -1169,6 +1303,7 @@
                 <span class="text-[10px] px-2 py-0.5 rounded-full border font-semibold ${status.color}">${status.badge}</span>
               </div>
               <div class="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
+                ${item.jpName ? `<span class="text-slate-300">${escapeHtml(item.jpName)}</span>` : ''}
                 ${item.hours ? `<span>🕒 ${escapeHtml(item.hours)}</span>` : ''}
                 ${item.closedDays ? `<span>📅 休:${escapeHtml(item.closedDays)}</span>` : ''}
                 ${item.note ? `<span class="text-slate-300">・${escapeHtml(item.note)}</span>` : ''}
@@ -1176,6 +1311,7 @@
             </div>
             <div class="flex items-center gap-1 shrink-0">
               <a href="${getGoogleMapLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs" title="Google 地圖">📍</a>
+              <a href="${getLiveSearchLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs" title="查今日公休">🔎</a>
               <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-orange-600/20 border border-orange-500/40 text-orange-300 text-xs" title="Tabelog">🍴</a>
               <button onclick="voteItem('${escapeHtml(item.id)}')" class="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold">👍${item.votes}</button>
               <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 text-slate-400 hover:text-white text-xs" title="編輯">✏️</button>
@@ -1185,7 +1321,6 @@
         return;
       }
 
-      // 標準詳細卡片模式
       container.className = 'space-y-3';
       container.innerHTML = filtered.map(({ item, status }) => `
         <article class="glass-card rounded-2xl p-4 space-y-2.5 transition ${item.visited ? 'opacity-70' : ''}">
