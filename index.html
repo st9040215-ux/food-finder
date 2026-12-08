@@ -43,8 +43,8 @@
               <button onclick="toggleTimezone()" id="tzBtn" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition">
                 🇯🇵 日本時間
               </button>
-              <button onclick="openDateSimModal()" id="simDateBtn" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition" title="切換模擬日期測試營業狀態">
-                📅 即時日期
+              <button onclick="openDateSimModal()" id="simDateBtn" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition" title="模擬指定日期與幾點幾分">
+                🕒 模擬時間
               </button>
             </div>
           </div>
@@ -78,10 +78,13 @@
   <!-- 主內容區 -->
   <main class="max-w-2xl mx-auto px-4 pt-3 space-y-3">
 
-    <!-- 模擬日期提示橫幅（僅在啟用模擬日期時顯示） -->
-    <div id="simBanner" class="hidden bg-sky-950/90 border border-sky-500/50 rounded-xl px-3.5 py-2 flex items-center justify-between text-xs text-sky-200">
-      <span id="simBannerText">📅 目前正在模擬指定日期的營業狀態</span>
-      <button onclick="clearSimDate()" class="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-100 font-semibold shrink-0">恢復今天</button>
+    <!-- 模擬時間提示橫幅（僅在啟用模擬時顯示） -->
+    <div id="simBanner" class="hidden bg-sky-950/90 border border-sky-500/50 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2 text-xs text-sky-200">
+      <span id="simBannerText">🕒 目前正在模擬指定時間的營業狀態</span>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button onclick="openDateSimModal()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-500/40 font-semibold">調整</button>
+        <button onclick="clearSimDateTime()" class="px-2 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/35 text-sky-100 font-semibold">恢復即時</button>
+      </div>
     </div>
 
     <!-- AI 推薦結果區塊（預設隱藏） -->
@@ -108,13 +111,24 @@
     <!-- 地區篩選列 -->
     <div id="regionBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
 
-    <!-- 搜尋框 -->
-    <div class="relative">
-      <input type="text" id="searchInput" oninput="renderList()" placeholder="搜尋店名、日文名稱、地區或備註..." class="w-full bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500" />
-      <span class="absolute left-3 top-2.5 text-slate-400 text-sm">🔍</span>
+    <!-- 搜尋框與檢視模式切換 -->
+    <div class="flex items-center gap-2">
+      <div class="relative flex-1">
+        <input type="text" id="searchInput" autocomplete="off" oninput="renderList()" placeholder="搜尋店名、日文名稱、地區或備註..." class="w-full bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500" />
+        <span class="absolute left-3 top-2.5 text-slate-400 text-sm">🔍</span>
+      </div>
+      <button onclick="toggleViewMode()" id="viewModeBtn" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 shrink-0 transition" title="切換卡片或完整清單檢視">
+        📋 完整清單
+      </button>
     </div>
 
-    <!-- 餐廳卡片列表 -->
+    <!-- 清單筆數統計與快速重置列 -->
+    <div class="flex items-center justify-between text-xs text-slate-400 px-0.5">
+      <span id="listCountLabel">載入中...</span>
+      <button onclick="resetAllFilters()" id="resetFilterBtn" class="hidden text-amber-400 hover:text-amber-300 underline font-semibold">顯示全部筆數</button>
+    </div>
+
+    <!-- 餐廳卡片 / 完整清單容器 -->
     <div id="restaurantList" class="space-y-3"></div>
   </main>
 
@@ -209,21 +223,34 @@
     </div>
   </div>
 
-  <!-- 模擬日期預覽彈窗 -->
+  <!-- 模擬日期與幾點幾分預覽彈窗 -->
   <div id="dateSimModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-slate-700 w-full max-w-sm rounded-2xl p-5 space-y-4">
       <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
-        <h3 class="text-sm font-bold text-white">📅 模擬指定日期營業狀態</h3>
+        <h3 class="text-sm font-bold text-white">🕒 模擬指定日期與幾點幾分</h3>
         <button onclick="closeDateSimModal()" class="text-slate-400 hover:text-white px-2">✕</button>
       </div>
-      <p class="text-xs text-slate-400 leading-relaxed">行前規劃時，可切換成旅遊當天的日期（例如 12/12），系統會以該日期的星期幾與開季時間重新計算所有餐廳狀態。</p>
-      <div>
-        <label class="block text-xs text-slate-300 mb-1">選擇模擬日期</label>
-        <input type="date" id="simDateInput" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+      <p class="text-xs text-slate-400 leading-relaxed">設定旅遊當天的日期與幾點幾分，系統會即時計算所有餐廳的營業中、中場休息或打烊倒數狀態（按「問 AI 現在吃什麼」也會同步套用）。</p>
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">模擬日期</label>
+          <input type="date" id="simDateInput" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">模擬幾點幾分</label>
+          <input type="time" id="simTimeInput" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
       </div>
-      <div class="flex gap-2">
-        <button type="button" onclick="clearSimDate(); closeDateSimModal();" class="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">恢復即時今天</button>
-        <button type="button" onclick="applySimDate()" class="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold">套用日期預覽</button>
+      <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+        <span class="text-slate-500">常用時段：</span>
+        <button type="button" onclick="setQuickSimTime('12:00')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700">12:00 午餐</button>
+        <button type="button" onclick="setQuickSimTime('15:00')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700">15:00 下午</button>
+        <button type="button" onclick="setQuickSimTime('18:30')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700">18:30 晚餐</button>
+        <button type="button" onclick="setQuickSimTime('21:30')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700">21:30 宵夜</button>
+      </div>
+      <div class="flex gap-2 pt-1">
+        <button type="button" onclick="clearSimDateTime(); closeDateSimModal();" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">恢復即時時間</button>
+        <button type="button" onclick="applySimDateTime()" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold">套用時間預覽</button>
       </div>
     </div>
   </div>
@@ -296,7 +323,9 @@
       gasUrl: localStorage.getItem('ff_gas_url') || '',
       apiKey: localStorage.getItem('ff_api_key') || '',
       timezone: localStorage.getItem('ff_tz') || 'Asia/Tokyo',
-      simDate: '', // YYYY-MM-DD（空字串代表使用真實即時日期）
+      simDate: '', // YYYY-MM-DD
+      simTime: '', // HH:MM
+      viewMode: localStorage.getItem('ff_view_mode') || 'card', // 'card' | 'compact'
       items: JSON.parse(localStorage.getItem('ff_items') || '[]'),
       statusFilter: 'all',
       regionFilter: 'all',
@@ -345,7 +374,7 @@
         .replace(/'/g, '&#39;');
     }
 
-    // ====== 3. 即時時鐘與季節／平假日營業時間解析引擎 ======
+    // ====== 3. 即時時鐘與日期／幾點幾分模擬引擎 ======
     function getTargetTimeInfo() {
       const now = new Date();
       const fmt = new Intl.DateTimeFormat('en-US', {
@@ -356,8 +385,9 @@
       });
       const parts = {};
       fmt.formatToParts(now).forEach(p => parts[p.type] = p.value);
-      const hour = parseInt(parts.hour, 10) % 24;
-      const minute = parseInt(parts.minute, 10);
+      let hour = parseInt(parts.hour, 10) % 24;
+      let minute = parseInt(parts.minute, 10);
+      let second = parts.second;
       const dayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
       const zhDays = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -376,6 +406,19 @@
         }
       }
 
+      if (state.simTime) {
+        const [sh, sm] = state.simTime.split(':').map(Number);
+        if (!isNaN(sh) && !isNaN(sm)) {
+          hour = sh;
+          minute = sm;
+          second = '00';
+        }
+      }
+
+      const hh = String(hour).padStart(2, '0');
+      const mm = String(minute).padStart(2, '0');
+      const isSim = Boolean(state.simDate || state.simTime);
+
       return {
         year,
         month,
@@ -384,11 +427,15 @@
         dayNum: parseInt(day, 10),
         hour,
         minute,
-        second: parts.second,
+        second,
+        hhmm: `${hh}:${mm}`,
         dayIdx,
         zhDay: zhDays[dayIdx],
         totalMinutes: hour * 60 + minute,
-        formatted: `${month}/${day} (${zhDays[dayIdx]}) ${String(hour).padStart(2, '0')}:${parts.minute}:${parts.second}`
+        isSim,
+        formatted: isSim
+          ? `${month}/${day} (${zhDays[dayIdx]}) ${hh}:${mm} [模擬]`
+          : `${month}/${day} (${zhDays[dayIdx]}) ${hh}:${mm}:${second}`
       };
     }
 
@@ -405,13 +452,13 @@
       document.getElementById('tzBtn').textContent = state.timezone === 'Asia/Tokyo' ? '🇯🇵 日本時間' : '🇹🇼 台灣時間';
       const simBtn = document.getElementById('simDateBtn');
       const banner = document.getElementById('simBanner');
-      if (state.simDate) {
-        simBtn.textContent = `📅 模擬 ${t.month}/${t.day}`;
+      if (t.isSim) {
+        simBtn.textContent = `🕒 ${t.month}/${t.day} ${t.hhmm}`;
         simBtn.className = 'px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 text-[11px] font-semibold transition';
         banner.classList.remove('hidden');
-        document.getElementById('simBannerText').textContent = `📅 模擬預覽中：${t.year}/${t.month}/${t.day} (週${t.zhDay}) 營業狀態`;
+        document.getElementById('simBannerText').textContent = `🕒 模擬中：${t.year}/${t.month}/${t.day} (週${t.zhDay}) ${t.hhmm}`;
       } else {
-        simBtn.textContent = '📅 即時日期';
+        simBtn.textContent = '🕒 模擬時間';
         simBtn.className = 'px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition';
         banner.classList.add('hidden');
       }
@@ -420,6 +467,7 @@
     function openDateSimModal() {
       const t = getTargetTimeInfo();
       document.getElementById('simDateInput').value = state.simDate || `${t.year}-${t.month}-${t.day}`;
+      document.getElementById('simTimeInput').value = state.simTime || t.hhmm;
       document.getElementById('dateSimModal').classList.remove('hidden');
     }
 
@@ -427,27 +475,37 @@
       document.getElementById('dateSimModal').classList.add('hidden');
     }
 
-    function applySimDate() {
-      const val = document.getElementById('simDateInput').value;
-      if (val) {
-        state.simDate = val;
-        updateClockUI();
-        renderList();
-        showToast(`📅 已切換為模擬日期 ${val}`, 'info');
-      }
+    function setQuickSimTime(hhmm) {
+      document.getElementById('simTimeInput').value = hhmm;
     }
 
-    function clearSimDate() {
+    function applySimDateTime() {
+      const dateVal = document.getElementById('simDateInput').value;
+      const timeVal = document.getElementById('simTimeInput').value;
+      if (!dateVal && !timeVal) {
+        closeDateSimModal();
+        return;
+      }
+      state.simDate = dateVal;
+      state.simTime = timeVal;
+      closeDateSimModal();
+      updateClockUI();
+      renderList();
+      const t = getTargetTimeInfo();
+      showToast(`🕒 已套用模擬時間：${t.year}/${t.month}/${t.day} (週${t.zhDay}) ${t.hhmm}`, 'info');
+    }
+
+    function clearSimDateTime() {
       state.simDate = '';
+      state.simTime = '';
       updateClockUI();
       renderList();
     }
 
-    // 解析單一段落的日期條件（支援「12/12起」、「12/12-3/31」、「~3/31止」）
+    // 解析單一段落的日期條件（支援「12/12起」、「12/12才開始營業」、「12/12-3/31」、「~3/31止」）
     function checkSegmentDateRule(seg, curM, curD) {
       const curMd = curM * 100 + curD;
 
-      // 1. 區間格式：12/12-3/31 或 12/12~12/18
       const rangeMatch = seg.match(/(?:(?:\d{4})[\/\-年])?(\d{1,2})[\/\-月](\d{1,2})日?\s*[-~～–—至]\s*(?:(?:\d{4})[\/\-年])?(\d{1,2})[\/\-月](\d{1,2})日?/);
       if (rangeMatch) {
         const sm = parseInt(rangeMatch[1], 10), sd = parseInt(rangeMatch[2], 10);
@@ -462,25 +520,21 @@
           if (curMd > endMd) return { state: 'ended', label: `已結束營業 (至 ${labelEnd})` };
           return { state: 'active' };
         } else {
-          // 跨年度區間（例如 12/12 ~ 3/31）
           if (curMd >= startMd || curMd <= endMd) return { state: 'active' };
           if (curM >= 7) return { state: 'upcoming', startMd, label: `${labelStart} 開始營業` };
           return { state: 'ended', label: `本季已結束 (至 ${labelEnd})` };
         }
       }
 
-      // 2. 起始日格式：12/12起、12/12開始、12/12開幕、12/12~
-      const startMatch = seg.match(/(?:(?:\d{4})[\/\-年])?(\d{1,2})[\/\-月](\d{1,2})日?\s*(?:起|開始|開幕|開放|[~～])/);
+      const startMatch = seg.match(/(?:(?:\d{4})[\/\-年])?(\d{1,2})[\/\-月](\d{1,2})日?\s*(?:起|才?開始|開幕|開放|營業|[~～])/);
       if (startMatch) {
         const sm = parseInt(startMatch[1], 10), sd = parseInt(startMatch[2], 10);
         const startMd = sm * 100 + sd;
-        // 跨年判斷：若開季日在秋冬(9~12月)而目前是隔年春冬(1~4月)，代表已開季
         if (sm >= 9 && curM <= 4) return { state: 'active' };
         if (curMd < startMd) return { state: 'upcoming', startMd, label: `${sm}/${sd} 開始營業` };
         return { state: 'active' };
       }
 
-      // 3. 截止日格式：~3/31止、至3/31、3/31止
       const endMatch = seg.match(/(?:[~～至]\s*)?(?:(?:\d{4})[\/\-年])?(\d{1,2})[\/\-月](\d{1,2})日?\s*(?:止|結束|閉幕)/);
       if (endMatch) {
         const em = parseInt(endMatch[1], 10), ed = parseInt(endMatch[2], 10);
@@ -493,7 +547,6 @@
       return { state: 'none' };
     }
 
-    // 檢查段落是否限定平日或週末假日
     function checkSegmentDayOfWeek(seg, dayIdx) {
       const hasWeekday = /平日|週一[至~～-]週五|一[至~～-]五/.test(seg);
       const hasWeekend = /假日|週末|六日|週六日|週六[、,及]週日/.test(seg);
@@ -509,7 +562,6 @@
       const closedStr = String(item.closedDays || '').trim();
       const hoursStr = String(item.hours || '').trim();
 
-      // 檢查固定公休日
       const dayTokens = [
         ['日', '日曜', 'Sun'],
         ['一', '月曜', 'Mon'],
@@ -530,7 +582,6 @@
         return { code: 'unknown', badge: '⚪ 未填時段', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
       }
 
-      // 切分多段規則（支援 | ； ; 換行 或 前後帶空白的 /，不誤切 12/12）
       const rawSegments = hoursStr.split(/[|;；\n]+|\s+\/\s+/).map(s => s.trim()).filter(Boolean);
       const evaluatedSegs = rawSegments.map(seg => ({
         seg,
@@ -538,14 +589,12 @@
         dowInfo: checkSegmentDayOfWeek(seg, t.dayIdx)
       }));
 
-      // 過濾符合今天日期的規則
       const hasDateRules = evaluatedSegs.some(x => x.dateInfo.state !== 'none');
       let activeSegs = evaluatedSegs;
 
       if (hasDateRules) {
         const matchedDateSegs = evaluatedSegs.filter(x => x.dateInfo.state === 'active' || x.dateInfo.state === 'none');
         if (matchedDateSegs.length === 0) {
-          // 所有規則都尚未開季或已結束
           const upcoming = evaluatedSegs
             .filter(x => x.dateInfo.state === 'upcoming')
             .sort((a, b) => a.dateInfo.startMd - b.dateInfo.startMd)[0];
@@ -558,7 +607,6 @@
         activeSegs = matchedDateSegs;
       }
 
-      // 過濾符合今天星期幾（平日/六日）的規則
       const hasDowRules = activeSegs.some(x => x.dowInfo !== 'neutral');
       if (hasDowRules) {
         const matchedDow = activeSegs.filter(x => x.dowInfo === 'match' || x.dowInfo === 'neutral');
@@ -574,7 +622,6 @@
         return { code: 'open', badge: '🟢 24小時營業', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', isOpen: true };
       }
 
-      // 擷取 HH:MM - HH:MM 區段
       const regex = /(\d{1,2})[:：](\d{2})\s*[-~～–—]\s*(\d{1,2})[:：](\d{2})/g;
       let match;
       const intervals = [];
@@ -586,6 +633,9 @@
       }
 
       if (intervals.length === 0) {
+        if (hasDateRules) {
+          return { code: 'unknown', badge: '⚪ 已開季・未填時段', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
+        }
         return { code: 'unknown', badge: '⚪ 詳見備註時段', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
       }
 
@@ -623,6 +673,21 @@
       );
     }
 
+    // 容錯讀取欄位（忽略標題列大小寫與前後空白）
+    function pickField(row, candidates) {
+      const normalized = {};
+      Object.keys(row || {}).forEach(k => {
+        normalized[String(k).trim().toLowerCase()] = row[k];
+      });
+      for (const key of candidates) {
+        const val = normalized[key.toLowerCase()];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+          return String(val).trim();
+        }
+      }
+      return '';
+    }
+
     async function syncFromSheet(manual = false) {
       if (!state.gasUrl) {
         setSyncStatus('idle', '本機模式');
@@ -635,24 +700,29 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (!Array.isArray(data)) throw new Error('回傳格式非陣列');
-        state.items = data.map(row => ({
-          id: String(row.id || Date.now() + Math.random()),
-          name: String(row.name || '').trim(),
-          jpName: String(row.jpName || '').trim(),
-          region: String(row.region || '').trim(),
-          proposer: String(row.proposer || '').trim(),
-          hours: String(row.hours || '').trim(),
-          closedDays: String(row.closedDays || '').trim(),
-          googleMapUrl: String(row.googleMapUrl || '').trim(),
-          tabelogUrl: String(row.tabelogUrl || '').trim(),
-          note: String(row.note || '').trim(),
-          votes: Number(row.votes) || 0,
-          visited: row.visited === true || String(row.visited).toUpperCase() === 'TRUE'
-        })).filter(x => x.name);
+
+        state.items = data.map((row, idx) => {
+          const name = pickField(row, ['name', '店名', '餐廳名稱', 'title']) || pickField(row, ['jpName', '日文原名', '日文店名']);
+          const visitedRaw = pickField(row, ['visited', '已吃', '已攻略']);
+          return {
+            id: pickField(row, ['id']) || String(Date.now() + idx),
+            name,
+            jpName: pickField(row, ['jpName', '日文原名', '日文店名']),
+            region: pickField(row, ['region', '地區', '商圈']),
+            proposer: pickField(row, ['proposer', '提案人']),
+            hours: pickField(row, ['hours', '營業時間']),
+            closedDays: pickField(row, ['closedDays', '公休日', '公休']),
+            googleMapUrl: pickField(row, ['googleMapUrl', 'googlemap', '地圖連結']),
+            tabelogUrl: pickField(row, ['tabelogUrl', 'tabelog', 'tabelog連結']),
+            note: pickField(row, ['note', '備註']),
+            votes: Number(pickField(row, ['votes', '票數', '想吃'])) || 0,
+            visited: visitedRaw === 'true' || visitedRaw.toUpperCase() === 'TRUE' || visitedRaw === '1' || visitedRaw === '是'
+          };
+        }).filter(x => x.name);
 
         localStorage.setItem('ff_items', JSON.stringify(state.items));
-        setSyncStatus('ok', '已同步');
-        if (manual) showToast('✅ 已從 Google 試算表更新最新清單', 'success');
+        setSyncStatus('ok', `已同步 (${state.items.length})`);
+        if (manual) showToast(`✅ 已從 Google 試算表同步共 ${state.items.length} 筆清單`, 'success');
         renderAll();
       } catch (err) {
         console.error(err);
@@ -673,7 +743,7 @@
           body: JSON.stringify(payload)
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setSyncStatus('ok', '已同步');
+        setSyncStatus('ok', `已同步 (${state.items.length})`);
       } catch (err) {
         console.error(err);
         setSyncStatus('error', '寫入失敗');
@@ -982,7 +1052,20 @@
       );
     }
 
-    // ====== 8. 列表渲染與互動操作 ======
+    // ====== 8. 列表渲染與檢視切換 ======
+    function toggleViewMode() {
+      state.viewMode = state.viewMode === 'card' ? 'compact' : 'card';
+      localStorage.setItem('ff_view_mode', state.viewMode);
+      updateViewModeBtn();
+      renderList();
+    }
+
+    function updateViewModeBtn() {
+      const btn = document.getElementById('viewModeBtn');
+      if (!btn) return;
+      btn.textContent = state.viewMode === 'card' ? '📋 完整清單' : '🗂️ 卡片檢視';
+    }
+
     function setStatusFilter(filter) {
       state.statusFilter = filter;
       document.querySelectorAll('.filter-tab').forEach(btn => {
@@ -996,6 +1079,14 @@
 
     function setRegionFilter(region) {
       state.regionFilter = region;
+      renderAll();
+    }
+
+    function resetAllFilters() {
+      state.statusFilter = 'all';
+      state.regionFilter = 'all';
+      document.getElementById('searchInput').value = '';
+      setStatusFilter('all');
       renderAll();
     }
 
@@ -1014,6 +1105,8 @@
     function renderList() {
       const kw = document.getElementById('searchInput').value.trim().toLowerCase();
       const container = document.getElementById('restaurantList');
+      const countLabel = document.getElementById('listCountLabel');
+      const resetBtn = document.getElementById('resetFilterBtn');
 
       let filtered = state.items.map(item => ({ item, status: evaluateOpenStatus(item) }));
 
@@ -1040,17 +1133,60 @@
         filtered.sort((a, b) => (b.status.isOpen - a.status.isOpen) || (b.item.votes - a.item.votes));
       }
 
+      const total = state.items.length;
+      const shown = filtered.length;
+      countLabel.textContent = shown === total
+        ? `共 ${total} 筆餐廳清單`
+        : `目前顯示 ${shown} / ${total} 筆`;
+
+      if (shown < total) {
+        resetBtn.classList.remove('hidden');
+      } else {
+        resetBtn.classList.add('hidden');
+      }
+
       if (filtered.length === 0) {
         container.innerHTML = `
           <div class="glass-card rounded-2xl p-8 text-center space-y-2">
             <p class="text-3xl">🍽️</p>
             <p class="text-sm font-semibold text-slate-300">目前沒有符合條件的食物清單</p>
-            <p class="text-xs text-slate-400">點右下角「＋ 新增食物」開始建立，或切換篩選條件</p>
+            <p class="text-xs text-slate-400">點右下角「＋ 新增食物」開始建立，或點擊上方「顯示全部筆數」</p>
           </div>
         `;
         return;
       }
 
+      // 完整清單一覽模式（緊湊條列，一次看全部）
+      if (state.viewMode === 'compact') {
+        container.className = 'glass-card rounded-2xl divide-y divide-slate-800/90 overflow-hidden';
+        container.innerHTML = filtered.map(({ item, status }, idx) => `
+          <div class="p-3 flex items-center justify-between gap-2.5 hover:bg-slate-800/50 transition ${item.visited ? 'opacity-65' : ''}">
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-[11px] font-mono text-slate-500">#${idx + 1}</span>
+                <span class="font-bold text-sm text-white ${item.visited ? 'line-through text-slate-400' : ''}">${escapeHtml(item.name)}</span>
+                ${item.region ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/90 text-amber-300">${escapeHtml(item.region)}</span>` : ''}
+                <span class="text-[10px] px-2 py-0.5 rounded-full border font-semibold ${status.color}">${status.badge}</span>
+              </div>
+              <div class="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
+                ${item.hours ? `<span>🕒 ${escapeHtml(item.hours)}</span>` : ''}
+                ${item.closedDays ? `<span>📅 休:${escapeHtml(item.closedDays)}</span>` : ''}
+                ${item.note ? `<span class="text-slate-300">・${escapeHtml(item.note)}</span>` : ''}
+              </div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <a href="${getGoogleMapLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs" title="Google 地圖">📍</a>
+              <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-orange-600/20 border border-orange-500/40 text-orange-300 text-xs" title="Tabelog">🍴</a>
+              <button onclick="voteItem('${escapeHtml(item.id)}')" class="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold">👍${item.votes}</button>
+              <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 text-slate-400 hover:text-white text-xs" title="編輯">✏️</button>
+            </div>
+          </div>
+        `).join('');
+        return;
+      }
+
+      // 標準詳細卡片模式
+      container.className = 'space-y-3';
       container.innerHTML = filtered.map(({ item, status }) => `
         <article class="glass-card rounded-2xl p-4 space-y-2.5 transition ${item.visited ? 'opacity-70' : ''}">
           <div class="flex items-start justify-between gap-2">
@@ -1262,6 +1398,7 @@
     }
 
     // ====== 啟動初始化 ======
+    updateViewModeBtn();
     updateClockUI();
     setInterval(updateClockUI, 1000);
     setInterval(renderList, 60000);
