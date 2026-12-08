@@ -102,17 +102,18 @@
       <div id="aiResultContent" class="text-sm text-slate-200 space-y-2.5 leading-relaxed"></div>
     </section>
 
-    <!-- 一鍵顯示所有食物清單 ＋ 立即背景巡檢更新列 -->
-    <div class="flex items-center gap-1.5">
-      <button onclick="showAllFoodList()" id="showAllBtn" class="flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]">
+    <!-- 一鍵顯示所有食物清單 ＋ 匯入Google清單 ＋ 更新營業列 -->
+    <div class="grid grid-cols-12 gap-1.5">
+      <button onclick="showAllFoodList()" id="showAllBtn" class="col-span-5 py-2.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]">
         <span>📋</span>
-        <span id="showAllBtnText">顯示所有食物清單</span>
+        <span id="showAllBtnText" class="truncate">所有食物清單</span>
       </button>
-      <button onclick="triggerDailyRefreshNow()" id="refreshAllBtn" class="py-2.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 text-xs font-semibold shrink-0 transition" title="立即讓 Apps Script 抓取最新營業資訊">
-        🔄 更新營業
+      <button onclick="openImportListModal()" class="col-span-4 py-2.5 px-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-500/50 text-indigo-200 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]" title="從朋友的 Google Maps 分享清單匯入吃的店家">
+        <span>📥</span>
+        <span class="truncate">匯入地圖清單</span>
       </button>
-      <button onclick="toggleViewMode()" id="viewModeBtn" class="py-2.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 shrink-0 transition" title="切換完整清單或詳細卡片">
-        🗂️ 卡片檢視
+      <button onclick="triggerDailyRefreshNow()" id="refreshAllBtn" class="col-span-3 py-2.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1 transition" title="立即巡檢最新營業狀態">
+        <span>🔄 更新</span>
       </button>
     </div>
 
@@ -128,10 +129,15 @@
     <!-- 地區篩選列 -->
     <div id="regionBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
 
-    <!-- 搜尋框 -->
-    <div class="relative">
-      <input type="text" id="searchInput" autocomplete="off" oninput="renderList()" placeholder="搜尋店名、日文名稱、地區或備註..." class="w-full bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500" />
-      <span class="absolute left-3 top-2.5 text-slate-400 text-sm">🔍</span>
+    <!-- 搜尋框與檢視切換 -->
+    <div class="flex items-center gap-2">
+      <div class="relative flex-1">
+        <input type="text" id="searchInput" autocomplete="off" oninput="renderList()" placeholder="搜尋店名、日文名稱、地區或備註..." class="w-full bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500" />
+        <span class="absolute left-3 top-2.5 text-slate-400 text-sm">🔍</span>
+      </div>
+      <button onclick="toggleViewMode()" id="viewModeBtn" class="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 shrink-0 transition">
+        🗂️ 卡片檢視
+      </button>
     </div>
 
     <!-- 清單筆數統計與快速重置列 -->
@@ -149,6 +155,44 @@
     <span class="text-lg leading-none">＋</span>
     <span>新增食物</span>
   </button>
+
+  <!-- 匯入朋友 Google Maps 清單彈窗 -->
+  <div id="importListModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-t-3xl sm:rounded-2xl max-h-[90vh] overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-base font-bold text-white">📥 從朋友的 Google Maps 清單匯入</h3>
+        <button onclick="closeImportListModal()" class="text-slate-400 hover:text-white text-lg px-2">✕</button>
+      </div>
+
+      <p class="text-xs text-slate-300 leading-relaxed">
+        貼上朋友分享的 Google Maps 清單連結，系統會自動抓取清單內所有地點，並透過 AI <strong class="text-amber-300">只篩選出餐廳／咖啡／小吃等「吃的」項目</strong>（自動排除飯店、景點、雪場設施），去重後寫入你的試算表。
+      </p>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Google Maps 分享清單連結 *</label>
+        <input type="url" id="impListUrl" placeholder="https://maps.app.goo.gl/..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 items-end">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">來源標記（選填）</label>
+          <input type="text" id="impProposer" placeholder="例：朋友清單" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
+        <label class="flex items-center gap-2 bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2.5 cursor-pointer select-none">
+          <input type="checkbox" id="impSaveDaily" checked class="accent-amber-500 w-4 h-4" />
+          <span class="text-xs text-slate-200">加入每日自動追蹤</span>
+        </label>
+      </div>
+
+      <!-- 匯入與過濾結果報告區 -->
+      <div id="importResultBox" class="hidden bg-slate-800/90 border border-slate-700 rounded-xl p-3.5 space-y-2 text-xs"></div>
+
+      <div class="flex gap-2 pt-1">
+        <button type="button" onclick="closeImportListModal()" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold">關閉</button>
+        <button type="button" onclick="runImportMapList()" id="runImportBtn" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold">開始匯入並過濾吃的</button>
+      </div>
+    </div>
+  </div>
 
   <!-- 新增 / 編輯餐廳彈窗 -->
   <div id="itemModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -287,7 +331,12 @@
       <div>
         <label class="block text-xs font-semibold text-slate-300 mb-1">2. Gemini API Key（免費層 gemini-3.5-flash-lite，免綁信用卡）</label>
         <input type="password" id="cfgApiKey" placeholder="AIzaSy..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500" />
-        <p class="mt-1 text-[11px] text-slate-400">按「儲存設定」時會自動同步金鑰至 Apps Script，供每日清晨自動巡檢更新試算表。</p>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">3. 每日自動追蹤的朋友 Google Maps 清單網址（選填，一行一個）</label>
+        <textarea id="cfgSharedLists" rows="2" placeholder="https://maps.app.goo.gl/647nSYjYwP8ErSaW9" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
+        <p class="mt-1 text-[11px] text-slate-400">每日排程執行時，會自動檢查這些清單是否有新增「吃的」店家並同步進試算表。</p>
       </div>
 
       <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-3 space-y-2">
@@ -335,6 +384,7 @@
     let state = {
       gasUrl: localStorage.getItem('ff_gas_url') || '',
       apiKey: localStorage.getItem('ff_api_key') || '',
+      sharedLists: localStorage.getItem('ff_shared_lists') || '',
       timezone: localStorage.getItem('ff_tz') || 'Asia/Tokyo',
       simDate: '',
       simTime: '',
@@ -575,7 +625,6 @@
       const hoursStr = String(item.hours || '').trim();
       const noteStr = String(item.note || '').trim();
 
-      // 最高優先級：檢查是否標記為「暫停營業」
       const suspendedRegex = /暫停營業|臨時休業|休業中|掲載保留|閉店|歇業|Temporarily closed|Permanently closed/i;
       if (
         suspendedRegex.test(hoursStr) ||
@@ -684,7 +733,7 @@
       return { code: 'closed', badge: '🔴 已打烊 / 未營業', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
     }
 
-    // ====== 4. Google 試算表雙向同步與背景每日更新 ======
+    // ====== 4. Google 試算表雙向同步、朋友清單匯入與背景每日更新 ======
     function setSyncStatus(status, text) {
       const dot = document.getElementById('syncDot');
       const label = document.getElementById('syncText');
@@ -783,6 +832,101 @@
       }
     }
 
+    // 匯入朋友 Google Maps 分享清單
+    function openImportListModal() {
+      document.getElementById('importResultBox').classList.add('hidden');
+      document.getElementById('importListModal').classList.remove('hidden');
+    }
+
+    function closeImportListModal() {
+      document.getElementById('importListModal').classList.add('hidden');
+    }
+
+    async function runImportMapList() {
+      if (!state.gasUrl) {
+        closeImportListModal();
+        openSettingsModal();
+        showToast('請先在連線設定填入 Google Apps Script 網址', 'error');
+        return;
+      }
+      const listUrl = document.getElementById('impListUrl').value.trim();
+      if (!listUrl) {
+        showToast('請貼上朋友分享的 Google Maps 清單連結', 'error');
+        return;
+      }
+
+      const proposer = document.getElementById('impProposer').value.trim();
+      const saveForDaily = document.getElementById('impSaveDaily').checked;
+      const btn = document.getElementById('runImportBtn');
+      const resultBox = document.getElementById('importResultBox');
+      const oldText = btn.textContent;
+
+      btn.disabled = true;
+      btn.textContent = '⏳ 解析清單並過濾吃的...';
+      resultBox.classList.add('hidden');
+
+      try {
+        const res = await fetch(state.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'importMapList',
+            url: listUrl,
+            proposer,
+            saveForDaily,
+            apiKey: state.apiKey
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data?.status === 'not_found') {
+          throw new Error('請先至 Apps Script 點「管理部署作業 ＞ 建立新版本」更新後端');
+        }
+        if (data?.error) {
+          throw new Error(data.error);
+        }
+
+        if (saveForDaily) {
+          const existing = state.sharedLists.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+          if (!existing.includes(listUrl)) {
+            existing.push(listUrl);
+            state.sharedLists = existing.join('\n');
+            localStorage.setItem('ff_shared_lists', state.sharedLists);
+          }
+        }
+
+        await syncFromSheet(false);
+
+        const excludedHtml = (data.excludedNonFood && data.excludedNonFood.length > 0)
+          ? `<div class="pt-1.5 border-t border-slate-700 text-slate-400">
+               <span class="text-rose-300 font-semibold">🚫 已自動過濾非餐飲 (${data.excludedNonFood.length} 筆)：</span>
+               <span>${escapeHtml(data.excludedNonFood.join('、'))}</span>
+             </div>`
+          : '';
+
+        const addedHtml = (data.addedNames && data.addedNames.length > 0)
+          ? `<div class="text-emerald-300">
+               <span class="font-semibold">✅ 新增餐廳：</span>
+               <span>${escapeHtml(data.addedNames.join('、'))}</span>
+             </div>`
+          : '';
+
+        resultBox.innerHTML = `
+          <p class="font-bold text-white">📊 清單「${escapeHtml(data.listTitle || 'Google Maps 分享清單')}」匯入完成</p>
+          <p class="text-slate-300">共讀取 <strong>${data.totalFound}</strong> 個地點 → 篩選出 <strong>${data.foodCount}</strong> 間吃的（新增 <strong>${data.addedCount}</strong> 間、更新 <strong>${data.updatedCount}</strong> 間）</p>
+          ${addedHtml}
+          ${excludedHtml}
+        `;
+        resultBox.classList.remove('hidden');
+        showToast(`✅ 成功匯入 ${data.addedCount} 間新餐廳（已自動過濾非食物）`, 'success');
+      } catch (err) {
+        showToast(`⚠️ 匯入失敗：${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    }
+
     async function triggerDailyRefreshNow() {
       if (!state.gasUrl) {
         openSettingsModal();
@@ -790,10 +934,10 @@
         return;
       }
       const btn = document.getElementById('refreshAllBtn');
-      const oldText = btn.textContent;
+      const oldHtml = btn.innerHTML;
       btn.disabled = true;
-      btn.textContent = '⏳ 巡檢中...';
-      showToast('🔄 正在透過 Apps Script 巡檢各店家最新 Tabelog／地圖資訊，請稍候...', 'info');
+      btn.innerHTML = '<span>⏳...</span>';
+      showToast('🔄 正在巡檢朋友追蹤清單與各店家最新營業狀態，請稍候...', 'info');
 
       try {
         const res = await fetch(state.gasUrl, {
@@ -807,12 +951,13 @@
           throw new Error('請先將新版 Apps Script 部署為「建立新版本」');
         }
         await syncFromSheet(false);
-        showToast(`✅ 巡檢完成（共檢查 ${data.total ?? state.items.length} 間，更新了 ${data.updatedCount ?? 0} 間最新資訊）`, 'success');
+        const listMsg = data.listImportedCount ? `，並從朋友清單新增 ${data.listImportedCount} 間餐廳` : '';
+        showToast(`✅ 巡檢完成（檢查 ${data.total ?? state.items.length} 間、更新 ${data.updatedCount ?? 0} 間${listMsg}）`, 'success');
       } catch (err) {
         showToast(`⚠️ 背景巡檢失敗：${err.message}`, 'error');
       } finally {
         btn.disabled = false;
-        btn.textContent = oldText;
+        btn.innerHTML = oldHtml;
       }
     }
 
@@ -914,7 +1059,7 @@
       showToast('⛔ 已標記為「暫停營業」，按下儲存並同步即可生效', 'info');
     }
 
-    // ====== 6. Gemini API 呼叫（直接使用免費層 gemini-3.5-flash-lite，零延遲） ======
+    // ====== 6. Gemini API 呼叫（免費層 gemini-3.5-flash-lite） ======
     async function callGeminiJson(prompt) {
       if (!state.apiKey) {
         openSettingsModal();
@@ -1232,12 +1377,12 @@
       const isShowingAll = (shown === total && state.statusFilter === 'all' && state.regionFilter === 'all' && !kw);
 
       if (showAllBtnText) {
-        showAllBtnText.textContent = `顯示所有食物清單（共 ${total} 筆）`;
+        showAllBtnText.textContent = `所有食物 (${total})`;
       }
       if (showAllBtn) {
         showAllBtn.className = isShowingAll && state.viewMode === 'compact'
-          ? 'flex-1 py-2.5 px-3 rounded-xl bg-amber-500/20 border border-amber-500 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]'
-          : 'flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]';
+          ? 'col-span-5 py-2.5 px-2.5 rounded-xl bg-amber-500/20 border border-amber-500 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]'
+          : 'col-span-5 py-2.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]';
       }
 
       countLabel.textContent = shown === total
@@ -1255,7 +1400,7 @@
           <div class="glass-card rounded-2xl p-8 text-center space-y-2">
             <p class="text-3xl">🍽️</p>
             <p class="text-sm font-semibold text-slate-300">目前沒有符合條件的食物清單</p>
-            <p class="text-xs text-slate-400">點上方「📋 顯示所有食物清單」查看全部，或點右下角「＋ 新增食物」</p>
+            <p class="text-xs text-slate-400">點上方「📋 所有食物」查看全部，或點「📥 匯入地圖清單」</p>
           </div>
         `;
         return;
@@ -1472,6 +1617,7 @@
     function openSettingsModal() {
       document.getElementById('cfgGasUrl').value = state.gasUrl;
       document.getElementById('cfgApiKey').value = state.apiKey;
+      document.getElementById('cfgSharedLists').value = state.sharedLists;
       document.getElementById('settingsModal').classList.remove('hidden');
     }
 
@@ -1482,17 +1628,23 @@
     async function saveSettings() {
       state.gasUrl = document.getElementById('cfgGasUrl').value.trim();
       state.apiKey = document.getElementById('cfgApiKey').value.trim();
+      state.sharedLists = document.getElementById('cfgSharedLists').value.trim();
       localStorage.setItem('ff_gas_url', state.gasUrl);
       localStorage.setItem('ff_api_key', state.apiKey);
+      localStorage.setItem('ff_shared_lists', state.sharedLists);
       closeSettingsModal();
       showToast('✅ 連線設定已儲存，正在同步試算表...', 'success');
 
-      if (state.gasUrl && state.apiKey) {
+      if (state.gasUrl) {
         try {
           await fetch(state.gasUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'saveConfig', apiKey: state.apiKey })
+            body: JSON.stringify({
+              action: 'saveConfig',
+              apiKey: state.apiKey,
+              sharedListUrls: state.sharedLists
+            })
           });
         } catch (e) {}
       }
