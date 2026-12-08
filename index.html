@@ -77,4 +77,29 @@
 
     <!-- AI 推薦結果區塊（預設隱藏） -->
     <section id="aiResultBox" class="hidden glass-card rounded-2xl p-4 border-amber-500/40 shadow-xl">
-      <div class
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center gap-2">
+          <span class="text-lg">✨</span>
+          <h2 class="font-bold text-amber-400 text-sm">AI 即時食物找尋建議</h2>
+        </div>
+        <button onclick="document.getElementById('aiResultBox').classList.add('hidden')" class="text-slate-400 hover:text-white text-xs px-2 py-1">✕ 關閉</button>
+      </div>
+      <div id="aiResultContent" class="text-sm text-slate-200 space-y-2.5 leading-relaxed"></div>
+    </section>
+
+    <!-- 狀態篩選列 -->
+    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+      <button onclick="setStatusFilter('all')" data-filter="all" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500 text-slate-950 shrink-0 transition">全部</button>
+      <button onclick="setStatusFilter('open')" data-filter="open" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">🟢 現在有開</button>
+      <button onclick="setStatusFilter('top')" data-filter="top" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">🔥 熱門想吃</button>
+      <button onclick="setStatusFilter('unvisited')" data-filter="unvisited" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">⏳ 還沒吃過</button>
+      <button onclick="setStatusFilter('visited')" data-filter="visited" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">✅ 已攻略</button>
+    </div>
+
+    <!-- 地區篩選列 -->
+    <div id="regionBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
+
+    <!-- 搜尋框 -->
+    <div class="relative">
+      <input type="text" id="searchInput" oninput="renderList()" placeholder="搜尋店名、日文名稱、地區或備註..." class="w-full bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500" />
+      <span class="absolute left-3 top-2.5 text
