@@ -165,12 +165,17 @@
       </div>
 
       <p class="text-xs text-slate-300 leading-relaxed">
-        貼上朋友分享的 Google Maps 清單連結，系統會自動抓取清單內所有地點，並透過 AI <strong class="text-amber-300">只篩選出餐廳／咖啡／小吃等「吃的」項目</strong>（自動排除飯店、景點、雪場設施），去重後寫入你的試算表。
+        貼上朋友分享的 Google Maps 清單連結，系統會自動抓取並透過 AI <strong class="text-amber-300">只篩選出餐廳／咖啡／小吃等「吃的」項目</strong>（排除飯店、景點、雪場設施）。若該清單未完全公開或被 Google 擋下，也可直接貼上複製的清單文字。
       </p>
 
       <div>
-        <label class="block text-xs text-slate-400 mb-1">Google Maps 分享清單連結 *</label>
+        <label class="block text-xs text-slate-400 mb-1">方式 1：貼上 Google Maps 分享清單連結</label>
         <input type="url" id="impListUrl" placeholder="https://maps.app.goo.gl/..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">方式 2：或直接貼上清單文字（開啟清單後全選複製貼上，防擋備援）</label>
+        <textarea id="impListText" rows="3" placeholder="若上方連結無法讀取，請在瀏覽器開啟該清單後按 Ctrl+A 全選複製貼在這裡..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
       </div>
 
       <div class="grid grid-cols-2 gap-2.5 items-end">
@@ -335,7 +340,7 @@
 
       <div>
         <label class="block text-xs font-semibold text-slate-300 mb-1">3. 每日自動追蹤的朋友 Google Maps 清單網址（選填，一行一個）</label>
-        <textarea id="cfgSharedLists" rows="2" placeholder="https://maps.app.goo.gl/647nSYjYwP8ErSaW9" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
+        <textarea id="cfgSharedLists" rows="2" placeholder="https://maps.app.goo.gl/..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
         <p class="mt-1 text-[11px] text-slate-400">每日排程執行時，會自動檢查這些清單是否有新增「吃的」店家並同步進試算表。</p>
       </div>
 
@@ -425,7 +430,7 @@
       else el.className += 'bg-slate-800/95 border-amber-500/60 text-amber-100';
       el.classList.remove('hidden');
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 5000);
+      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 6000);
     }
 
     function escapeHtml(str) {
@@ -850,8 +855,9 @@
         return;
       }
       const listUrl = document.getElementById('impListUrl').value.trim();
-      if (!listUrl) {
-        showToast('請貼上朋友分享的 Google Maps 清單連結', 'error');
+      const rawText = document.getElementById('impListText').value.trim();
+      if (!listUrl && !rawText) {
+        showToast('請貼上 Google Maps 清單連結，或直接貼上複製的清單文字', 'error');
         return;
       }
 
@@ -872,6 +878,7 @@
           body: JSON.stringify({
             action: 'importMapList',
             url: listUrl,
+            rawText,
             proposer,
             saveForDaily,
             apiKey: state.apiKey
@@ -886,7 +893,7 @@
           throw new Error(data.error);
         }
 
-        if (saveForDaily) {
+        if (saveForDaily && listUrl && !rawText) {
           const existing = state.sharedLists.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
           if (!existing.includes(listUrl)) {
             existing.push(listUrl);
@@ -895,6 +902,7 @@
           }
         }
 
+        document.getElementById('impListText').value = '';
         await syncFromSheet(false);
 
         const excludedHtml = (data.excludedNonFood && data.excludedNonFood.length > 0)
@@ -912,7 +920,7 @@
           : '';
 
         resultBox.innerHTML = `
-          <p class="font-bold text-white">📊 清單「${escapeHtml(data.listTitle || 'Google Maps 分享清單')}」匯入完成</p>
+          <p class="font-bold text-white">📊 「${escapeHtml(data.listTitle || 'Google Maps 清單')}」匯入完成</p>
           <p class="text-slate-300">共讀取 <strong>${data.totalFound}</strong> 個地點 → 篩選出 <strong>${data.foodCount}</strong> 間吃的（新增 <strong>${data.addedCount}</strong> 間、更新 <strong>${data.updatedCount}</strong> 間）</p>
           ${addedHtml}
           ${excludedHtml}
