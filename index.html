@@ -196,14 +196,15 @@
             <input type="text" id="fHours" placeholder="例：12/12起 10:00-15:30" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
           </div>
           <div>
-            <label class="block text-xs text-slate-400 mb-1">公休日</label>
-            <input type="text" id="fClosedDays" placeholder="例：週三、無休" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+            <label class="block text-xs text-slate-400 mb-1">公休日／狀態</label>
+            <input type="text" id="fClosedDays" placeholder="例：週三、暫停營業" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
           </div>
         </div>
         <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
-          <span class="text-slate-500">快速插入格式：</span>
+          <span class="text-slate-500">快速插入：</span>
           <button type="button" onclick="insertHoursTemplate('12/12起 ')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700">+ 12/12起</button>
           <button type="button" onclick="insertHoursTemplate('平日 11:30-14:30, 17:00-21:00 | 六日 11:00-22:00')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700">+ 平假日分開</button>
+          <button type="button" onclick="markAsSuspended()" class="px-2 py-0.5 rounded bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-500/40">+ 暫停營業</button>
         </div>
       </div>
 
@@ -572,6 +573,17 @@
       const t = getTargetTimeInfo();
       const closedStr = String(item.closedDays || '').trim();
       const hoursStr = String(item.hours || '').trim();
+      const noteStr = String(item.note || '').trim();
+
+      // 最高優先級：檢查是否標記為「暫停營業」
+      const suspendedRegex = /暫停營業|臨時休業|休業中|掲載保留|閉店|歇業|Temporarily closed|Permanently closed/i;
+      if (
+        suspendedRegex.test(hoursStr) ||
+        suspendedRegex.test(closedStr) ||
+        /^【?(?:暫停營業|臨時休業|閉店|歇業)】?/.test(noteStr)
+      ) {
+        return { code: 'suspended', badge: '⛔ 暫停營業', color: 'bg-rose-600/30 text-rose-200 border-rose-500/60', isOpen: false };
+      }
 
       const dayTokens = [
         ['日', '日曜', 'Sun'],
@@ -888,6 +900,20 @@
       input.focus();
     }
 
+    function markAsSuspended() {
+      const closedInput = document.getElementById('fClosedDays');
+      const noteInput = document.getElementById('fNote');
+      const curClosed = closedInput.value.trim();
+      if (!curClosed.includes('暫停營業')) {
+        closedInput.value = curClosed ? `暫停營業（原${curClosed}）` : '暫停營業';
+      }
+      const curNote = noteInput.value.trim();
+      if (!curNote.startsWith('【暫停營業】')) {
+        noteInput.value = curNote ? `【暫停營業】${curNote}` : '【暫停營業】';
+      }
+      showToast('⛔ 已標記為「暫停營業」，按下儲存並同步即可生效', 'info');
+    }
+
     // ====== 6. Gemini API 呼叫（直接使用免費層 gemini-3.5-flash-lite，零延遲） ======
     async function callGeminiJson(prompt) {
       if (!state.apiKey) {
@@ -976,7 +1002,7 @@
 - "jpName": 官方日文店名（若為台灣或非日本餐廳則填寫繁體中文全名）
 - "region": 所在城市或主要商圈（例如：札幌、小樽、比羅夫、俱知安、台北）
 - "hours": 常見營業時間（24小時制。若線索中包含起始日期如 12/12起 請保留在前方；若平假日不同請用 "平日 11:30-14:30, 17:00-21:00 | 六日 11:00-22:00" 格式）
-- "closedDays": 常見公休日（例如：週三、無休）
+- "closedDays": 常見公休日（例如：週三、無休；若線索顯示暫停營業或臨時休業請寫「暫停營業」）
 - "note": 一句話必點招牌菜、排隊提醒或季節營業注意事項`;
 
         const info = await callGeminiJson(prompt);
@@ -1015,9 +1041,10 @@
         ? `GPS座標 (${state.gps.lat.toFixed(4)}, ${state.gps.lng.toFixed(4)})`
         : (state.regionFilter !== 'all' ? `目前篩選地區：${state.regionFilter}` : '未指定 GPS');
 
-      const candidates = state.items.map(it => {
-        const st = evaluateOpenStatus(it);
-        return {
+      const candidates = state.items
+        .map(it => ({ it, st: evaluateOpenStatus(it) }))
+        .filter(({ st }) => st.code !== 'suspended')
+        .map(({ it, st }) => ({
           id: it.id,
           name: it.name,
           jpName: it.jpName,
@@ -1029,8 +1056,7 @@
           votes: it.votes,
           visited: it.visited,
           note: it.note
-        };
-      });
+        }));
 
       try {
         const prompt = `你是旅遊美食雷達助手。請根據以下即時條件，從候選清單中挑出最適合「現在立刻去吃」的前 3 間餐廳（嚴格排除未到開季日期、今日公休或已打烊的店家，優先挑選 isOpenNow 為 true、符合地區且還沒吃過的熱門店家）。
@@ -1237,96 +1263,102 @@
 
       if (state.viewMode === 'compact') {
         container.className = 'glass-card rounded-2xl divide-y divide-slate-800/90 overflow-hidden';
-        container.innerHTML = filtered.map(({ item, status }, idx) => `
-          <div class="p-3 flex items-center justify-between gap-2.5 hover:bg-slate-800/50 transition ${item.visited ? 'opacity-65' : ''}">
-            <div class="min-w-0 flex-1 space-y-1">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="text-[11px] font-mono text-slate-500">#${idx + 1}</span>
-                <span class="font-bold text-sm text-white ${item.visited ? 'line-through text-slate-400' : ''}">${escapeHtml(item.name)}</span>
-                ${item.region ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/90 text-amber-300">${escapeHtml(item.region)}</span>` : ''}
-                <span class="text-[10px] px-2 py-0.5 rounded-full border font-semibold ${status.color}">${status.badge}</span>
+        container.innerHTML = filtered.map(({ item, status }, idx) => {
+          const isSuspended = status.code === 'suspended';
+          return `
+            <div class="p-3 flex items-center justify-between gap-2.5 hover:bg-slate-800/50 transition ${item.visited || isSuspended ? 'opacity-65' : ''}">
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[11px] font-mono text-slate-500">#${idx + 1}</span>
+                  <span class="font-bold text-sm text-white ${item.visited ? 'line-through text-slate-400' : ''}">${escapeHtml(item.name)}</span>
+                  ${item.region ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/90 text-amber-300">${escapeHtml(item.region)}</span>` : ''}
+                  <span class="text-[10px] px-2 py-0.5 rounded-full border font-semibold ${status.color}">${status.badge}</span>
+                </div>
+                <div class="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
+                  ${item.jpName ? `<span class="text-slate-300">${escapeHtml(item.jpName)}</span>` : ''}
+                  ${item.hours ? `<span>🕒 ${escapeHtml(item.hours)}</span>` : ''}
+                  ${item.closedDays ? `<span class="${isSuspended ? 'text-rose-300 font-semibold' : ''}">📅 休:${escapeHtml(item.closedDays)}</span>` : ''}
+                  ${item.note ? `<span class="text-slate-300">・${escapeHtml(item.note)}</span>` : ''}
+                </div>
               </div>
-              <div class="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
-                ${item.jpName ? `<span class="text-slate-300">${escapeHtml(item.jpName)}</span>` : ''}
-                ${item.hours ? `<span>🕒 ${escapeHtml(item.hours)}</span>` : ''}
-                ${item.closedDays ? `<span>📅 休:${escapeHtml(item.closedDays)}</span>` : ''}
-                ${item.note ? `<span class="text-slate-300">・${escapeHtml(item.note)}</span>` : ''}
+              <div class="flex items-center gap-1 shrink-0">
+                <a href="${getGoogleMapLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs" title="Google 地圖">📍</a>
+                <a href="${getLiveSearchLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs" title="查今日公休">🔎</a>
+                <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-orange-600/20 border border-orange-500/40 text-orange-300 text-xs" title="Tabelog">🍴</a>
+                <button onclick="voteItem('${escapeHtml(item.id)}')" class="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold">👍${item.votes}</button>
+                <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 text-slate-400 hover:text-white text-xs" title="編輯">✏️</button>
               </div>
             </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <a href="${getGoogleMapLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs" title="Google 地圖">📍</a>
-              <a href="${getLiveSearchLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs" title="查今日公休">🔎</a>
-              <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-orange-600/20 border border-orange-500/40 text-orange-300 text-xs" title="Tabelog">🍴</a>
-              <button onclick="voteItem('${escapeHtml(item.id)}')" class="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold">👍${item.votes}</button>
-              <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 text-slate-400 hover:text-white text-xs" title="編輯">✏️</button>
-            </div>
-          </div>
-        `).join('');
+          `;
+        }).join('');
         return;
       }
 
       container.className = 'space-y-3';
-      container.innerHTML = filtered.map(({ item, status }) => `
-        <article class="glass-card rounded-2xl p-4 space-y-2.5 transition ${item.visited ? 'opacity-70' : ''}">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <h3 class="font-bold text-base text-white ${item.visited ? 'line-through text-slate-400' : ''}">${escapeHtml(item.name)}</h3>
-                ${item.region ? `<span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-700/90 text-amber-300 font-medium">${escapeHtml(item.region)}</span>` : ''}
+      container.innerHTML = filtered.map(({ item, status }) => {
+        const isSuspended = status.code === 'suspended';
+        return `
+          <article class="glass-card rounded-2xl p-4 space-y-2.5 transition ${item.visited || isSuspended ? 'opacity-70' : ''}">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <h3 class="font-bold text-base text-white ${item.visited ? 'line-through text-slate-400' : ''}">${escapeHtml(item.name)}</h3>
+                  ${item.region ? `<span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-700/90 text-amber-300 font-medium">${escapeHtml(item.region)}</span>` : ''}
+                </div>
+                ${item.jpName ? `<p class="text-xs text-slate-400 mt-0.5 truncate">${escapeHtml(item.jpName)}</p>` : ''}
               </div>
-              ${item.jpName ? `<p class="text-xs text-slate-400 mt-0.5 truncate">${escapeHtml(item.jpName)}</p>` : ''}
-            </div>
-            <span class="text-[11px] px-2.5 py-1 rounded-full border font-semibold shrink-0 ${status.color}">
-              ${status.badge}
-            </span>
-          </div>
-
-          <div class="text-xs text-slate-300 space-y-1">
-            ${item.hours ? `<p>🕒 <span class="text-slate-400">營業：</span>${escapeHtml(item.hours)}</p>` : ''}
-            ${item.closedDays ? `<p>📅 <span class="text-slate-400">公休：</span>${escapeHtml(item.closedDays)}</p>` : ''}
-            ${item.note ? `<p>📝 <span class="text-slate-400">備註：</span>${escapeHtml(item.note)}</p>` : ''}
-          </div>
-
-          <!-- Google Maps / Google 查公休 / Tabelog 三連結 -->
-          <div class="grid grid-cols-3 gap-1.5 pt-0.5">
-            <a href="${getGoogleMapLink(item)}" target="_blank" rel="noopener" class="py-2 px-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-xs font-bold flex items-center justify-center gap-1 transition">
-              <span>📍</span>
-              <span>Google 地圖</span>
-            </a>
-            <a href="${getLiveSearchLink(item)}" target="_blank" rel="noopener" class="py-2 px-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center justify-center gap-1 transition">
-              <span>🔎</span>
-              <span>查今日公休</span>
-            </a>
-            <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="py-2 px-2 rounded-xl bg-orange-600/20 hover:bg-orange-600/30 border border-orange-500/40 text-orange-300 text-xs font-bold flex items-center justify-center gap-1 transition">
-              <span>🍴</span>
-              <span>Tabelog</span>
-            </a>
-          </div>
-
-          <!-- 底部操作列：投票、已吃標記、編輯、刪除 -->
-          <div class="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs">
-            <div class="flex items-center gap-2">
-              <button onclick="voteItem('${escapeHtml(item.id)}')" class="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold flex items-center gap-1 active:scale-95 transition">
-                <span>👍 想吃</span>
-                <span>${item.votes}</span>
-              </button>
-              <button onclick="toggleVisited('${escapeHtml(item.id)}')" class="px-2.5 py-1 rounded-lg border transition ${
-                item.visited
-                  ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 font-semibold'
-                  : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
-              }">
-                ${item.visited ? '✅ 已攻略' : '⬜ 標記已吃'}
-              </button>
+              <span class="text-[11px] px-2.5 py-1 rounded-full border font-semibold shrink-0 ${status.color}">
+                ${status.badge}
+              </span>
             </div>
 
-            <div class="flex items-center gap-2 text-slate-400">
-              ${item.proposer ? `<span class="text-[11px]">by ${escapeHtml(item.proposer)}</span>` : ''}
-              <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 hover:text-white" title="編輯">✏️</button>
-              <button onclick="deleteItem('${escapeHtml(item.id)}')" class="p-1.5 hover:text-rose-400" title="刪除">🗑️</button>
+            <div class="text-xs text-slate-300 space-y-1">
+              ${item.hours ? `<p>🕒 <span class="text-slate-400">營業：</span>${escapeHtml(item.hours)}</p>` : ''}
+              ${item.closedDays ? `<p class="${isSuspended ? 'text-rose-300 font-semibold' : ''}">📅 <span class="text-slate-400">公休：</span>${escapeHtml(item.closedDays)}</p>` : ''}
+              ${item.note ? `<p>📝 <span class="text-slate-400">備註：</span>${escapeHtml(item.note)}</p>` : ''}
             </div>
-          </div>
-        </article>
-      `).join('');
+
+            <!-- Google Maps / Google 查公休 / Tabelog 三連結 -->
+            <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+              <a href="${getGoogleMapLink(item)}" target="_blank" rel="noopener" class="py-2 px-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-xs font-bold flex items-center justify-center gap-1 transition">
+                <span>📍</span>
+                <span>Google 地圖</span>
+              </a>
+              <a href="${getLiveSearchLink(item)}" target="_blank" rel="noopener" class="py-2 px-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center justify-center gap-1 transition">
+                <span>🔎</span>
+                <span>查今日公休</span>
+              </a>
+              <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="py-2 px-2 rounded-xl bg-orange-600/20 hover:bg-orange-600/30 border border-orange-500/40 text-orange-300 text-xs font-bold flex items-center justify-center gap-1 transition">
+                <span>🍴</span>
+                <span>Tabelog</span>
+              </a>
+            </div>
+
+            <!-- 底部操作列：投票、已吃標記、編輯、刪除 -->
+            <div class="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs">
+              <div class="flex items-center gap-2">
+                <button onclick="voteItem('${escapeHtml(item.id)}')" class="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold flex items-center gap-1 active:scale-95 transition">
+                  <span>👍 想吃</span>
+                  <span>${item.votes}</span>
+                </button>
+                <button onclick="toggleVisited('${escapeHtml(item.id)}')" class="px-2.5 py-1 rounded-lg border transition ${
+                  item.visited
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 font-semibold'
+                    : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                }">
+                  ${item.visited ? '✅ 已攻略' : '⬜ 標記已吃'}
+                </button>
+              </div>
+
+              <div class="flex items-center gap-2 text-slate-400">
+                ${item.proposer ? `<span class="text-[11px]">by ${escapeHtml(item.proposer)}</span>` : ''}
+                <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 hover:text-white" title="編輯">✏️</button>
+                <button onclick="deleteItem('${escapeHtml(item.id)}')" class="p-1.5 hover:text-rose-400" title="刪除">🗑️</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
     }
 
     function renderAll() {
