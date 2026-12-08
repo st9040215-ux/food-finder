@@ -39,7 +39,7 @@
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
               <h1 class="text-lg font-bold tracking-tight text-white leading-tight">食物找尋</h1>
-              <span id="aiModeBadge" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-semibold">2.5連網優先</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-semibold">每日自動更新</span>
             </div>
             <div class="flex items-center gap-1.5 text-xs text-slate-400 flex-wrap mt-0.5">
               <span id="liveClock" class="font-mono text-amber-400 font-semibold">--:--:--</span>
@@ -94,21 +94,24 @@
     <section id="aiResultBox" class="hidden glass-card rounded-2xl p-4 border-amber-500/40 shadow-xl">
       <div class="flex items-center justify-between mb-2">
         <div class="flex items-center gap-2">
-          <span id="aiResultIcon" class="text-lg">✨</span>
-          <h2 id="aiResultTitle" class="font-bold text-amber-400 text-sm">AI 即時食物找尋建議</h2>
+          <span class="text-lg">✨</span>
+          <h2 class="font-bold text-amber-400 text-sm">AI 即時食物找尋建議</h2>
         </div>
         <button onclick="document.getElementById('aiResultBox').classList.add('hidden')" class="text-slate-400 hover:text-white text-xs px-2 py-1">✕ 關閉</button>
       </div>
       <div id="aiResultContent" class="text-sm text-slate-200 space-y-2.5 leading-relaxed"></div>
     </section>
 
-    <!-- 一鍵顯示所有食物清單主按鈕列 -->
-    <div class="flex items-center gap-2">
-      <button onclick="showAllFoodList()" id="showAllBtn" class="flex-1 py-2.5 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow transition active:scale-[0.99]">
+    <!-- 一鍵顯示所有食物清單 ＋ 立即背景巡檢更新列 -->
+    <div class="flex items-center gap-1.5">
+      <button onclick="showAllFoodList()" id="showAllBtn" class="flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]">
         <span>📋</span>
         <span id="showAllBtnText">顯示所有食物清單</span>
       </button>
-      <button onclick="toggleViewMode()" id="viewModeBtn" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 shrink-0 transition" title="切換完整清單或詳細卡片">
+      <button onclick="triggerDailyRefreshNow()" id="refreshAllBtn" class="py-2.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 text-xs font-semibold shrink-0 transition" title="立即讓 Apps Script 抓取最新營業資訊">
+        🔄 更新營業
+      </button>
+      <button onclick="toggleViewMode()" id="viewModeBtn" class="py-2.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 shrink-0 transition" title="切換完整清單或詳細卡片">
         🗂️ 卡片檢視
       </button>
     </div>
@@ -281,9 +284,9 @@
       </div>
 
       <div>
-        <label class="block text-xs font-semibold text-slate-300 mb-1">2. Gemini API Key（免綁信用卡）</label>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">2. Gemini API Key（免費層 gemini-3.5-flash-lite，免綁信用卡）</label>
         <input type="password" id="cfgApiKey" placeholder="AIzaSy..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500" />
-        <p class="mt-1 text-[11px] text-slate-400">優先嘗試 gemini-2.5-flash-lite 免費 Google Search 連網；若帳號為新建專案不支援，將自動無縫切換為 gemini-3.5-flash-lite。</p>
+        <p class="mt-1 text-[11px] text-slate-400">按「儲存設定」時會自動同步金鑰至 Apps Script，供每日清晨自動巡檢更新試算表。</p>
       </div>
 
       <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-3 space-y-2">
@@ -325,16 +328,15 @@
     })();
 
     // ====== 2. 狀態與設定管理 ======
-    const PRIMARY_MODEL = 'gemini-2.5-flash-lite';
-    const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+    const GEMINI_MODEL = 'gemini-3.5-flash-lite';
     const HEADERS = ['id', 'name', 'jpName', 'region', 'proposer', 'hours', 'closedDays', 'googleMapUrl', 'tabelogUrl', 'note', 'votes', 'visited'];
 
     let state = {
       gasUrl: localStorage.getItem('ff_gas_url') || '',
       apiKey: localStorage.getItem('ff_api_key') || '',
       timezone: localStorage.getItem('ff_tz') || 'Asia/Tokyo',
-      simDate: '', // YYYY-MM-DD
-      simTime: '', // HH:MM
+      simDate: '',
+      simTime: '',
       viewMode: localStorage.getItem('ff_view_mode') || 'compact',
       items: JSON.parse(localStorage.getItem('ff_items') || '[]'),
       statusFilter: 'all',
@@ -363,18 +365,6 @@
       }
     })();
 
-    function setAiModeBadge(mode) {
-      const badge = document.getElementById('aiModeBadge');
-      if (!badge) return;
-      if (mode === 'web25') {
-        badge.textContent = '🌐 2.5 連網中';
-        badge.className = 'text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold';
-      } else if (mode === 'fallback35') {
-        badge.textContent = '✨ 3.5 免費備援';
-        badge.className = 'text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-semibold';
-      }
-    }
-
     function showToast(msg, type = 'info') {
       const el = document.getElementById('toast');
       el.textContent = msg;
@@ -384,7 +374,7 @@
       else el.className += 'bg-slate-800/95 border-amber-500/60 text-amber-100';
       el.classList.remove('hidden');
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 5200);
+      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 5000);
     }
 
     function escapeHtml(str) {
@@ -682,7 +672,7 @@
       return { code: 'closed', badge: '🔴 已打烊 / 未營業', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
     }
 
-    // ====== 4. Google 試算表雙向同步與短網址解析 ======
+    // ====== 4. Google 試算表雙向同步與背景每日更新 ======
     function setSyncStatus(status, text) {
       const dot = document.getElementById('syncDot');
       const label = document.getElementById('syncText');
@@ -781,6 +771,39 @@
       }
     }
 
+    async function triggerDailyRefreshNow() {
+      if (!state.gasUrl) {
+        openSettingsModal();
+        showToast('請先在連線設定填入 Google Apps Script 網址', 'error');
+        return;
+      }
+      const btn = document.getElementById('refreshAllBtn');
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '⏳ 巡檢中...';
+      showToast('🔄 正在透過 Apps Script 巡檢各店家最新 Tabelog／地圖資訊，請稍候...', 'info');
+
+      try {
+        const res = await fetch(state.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'dailyRefresh', apiKey: state.apiKey })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data?.status === 'not_found') {
+          throw new Error('請先將新版 Apps Script 部署為「建立新版本」');
+        }
+        await syncFromSheet(false);
+        showToast(`✅ 巡檢完成（共檢查 ${data.total ?? state.items.length} 間，更新了 ${data.updatedCount ?? 0} 間最新資訊）`, 'success');
+      } catch (err) {
+        showToast(`⚠️ 背景巡檢失敗：${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    }
+
     async function resolveMapUrlViaGAS(mapUrl) {
       const directPlace = mapUrl.match(/\/maps\/place\/([^\/\@\?]+)/);
       if (directPlace && directPlace[1]) {
@@ -797,7 +820,7 @@
       if (!res.ok) throw new Error(`Apps Script 連線錯誤 (${res.status})`);
       const data = await res.json();
       if (data?.status === 'not_found') {
-        throw new Error('Apps Script 尚未更新為新版（請至 Apps Script 點「管理部署作業 ＞ 建立新版本」並完成授權）');
+        throw new Error('Apps Script 尚未更新為新版（請至 Apps Script 點「管理部署作業 ＞ 建立新版本」）');
       }
       return { title: data?.title || '', desc: data?.description || '' };
     }
@@ -865,8 +888,40 @@
       input.focus();
     }
 
-    // ====== 6. Gemini API 呼叫（2.5-flash-lite 連網優先 + 3.5-flash-lite 自動備援） ======
-    function extractAndParseJson(rawText) {
+    // ====== 6. Gemini API 呼叫（直接使用免費層 gemini-3.5-flash-lite，零延遲） ======
+    async function callGeminiJson(prompt) {
+      if (!state.apiKey) {
+        openSettingsModal();
+        throw new Error('請先在「連線設定」填入 Gemini API Key');
+      }
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json'
+          }
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error?.message || `HTTP ${res.status}`);
+      }
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const rawText = parts
+        .filter(p => !p.thought && typeof p.text === 'string')
+        .map(p => p.text)
+        .join('')
+        .trim();
+
+      if (!rawText) {
+        const reason = data?.candidates?.[0]?.finishReason || '無回傳內容';
+        throw new Error(`AI 未回傳文字 (${reason})`);
+      }
+
       const cleaned = rawText
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```$/i, '')
@@ -875,97 +930,12 @@
       try {
         return JSON.parse(cleaned);
       } catch (e) {
-        const objIdx = cleaned.indexOf('{');
-        const arrIdx = cleaned.indexOf('[');
-        let startIdx = -1;
-        let endChar = '';
-        if (objIdx !== -1 && (arrIdx === -1 || objIdx < arrIdx)) {
-          startIdx = objIdx;
-          endChar = '}';
-        } else if (arrIdx !== -1) {
-          startIdx = arrIdx;
-          endChar = ']';
-        }
-        if (startIdx !== -1) {
-          const endIdx = cleaned.lastIndexOf(endChar);
-          if (endIdx > startIdx) {
-            return JSON.parse(cleaned.slice(startIdx, endIdx + 1));
-          }
+        const fallback = cleaned.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
+        if (fallback) {
+          return JSON.parse(fallback[1]);
         }
         throw new Error(`AI 回傳格式異常：${cleaned.slice(0, 60)}`);
       }
-    }
-
-    async function requestGeminiEndpoint(modelName, prompt, useGoogleSearch) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
-      const body = {
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2 }
-      };
-
-      if (useGoogleSearch) {
-        body.tools = [{ google_search: {} }];
-      } else {
-        body.generationConfig.responseMimeType = 'application/json';
-      }
-
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        const err = new Error(data?.error?.message || `HTTP ${res.status}`);
-        err.status = res.status;
-        throw err;
-      }
-
-      const candidate = data?.candidates?.[0];
-      const parts = candidate?.content?.parts || [];
-      const rawText = parts
-        .filter(p => !p.thought && typeof p.text === 'string')
-        .map(p => p.text)
-        .join('')
-        .trim();
-
-      if (!rawText) {
-        const reason = candidate?.finishReason || '無回傳內容';
-        throw new Error(`AI 未回傳文字 (${reason})`);
-      }
-
-      const parsed = extractAndParseJson(rawText);
-      const gm = candidate?.groundingMetadata;
-      const hasWebSearch = Boolean(
-        gm && (
-          (Array.isArray(gm.webSearchQueries) && gm.webSearchQueries.length > 0) ||
-          (Array.isArray(gm.groundingChunks) && gm.groundingChunks.length > 0)
-        )
-      );
-
-      return { data: parsed, grounded: useGoogleSearch && hasWebSearch, model: modelName };
-    }
-
-    async function callGeminiSmart(prompt, onFallbackNotify) {
-      if (!state.apiKey) {
-        openSettingsModal();
-        throw new Error('請先在「連線設定」填入 Gemini API Key');
-      }
-
-      // 第一順位：嘗試 gemini-2.5-flash-lite + Google Search 免費連網
-      try {
-        const primaryRes = await requestGeminiEndpoint(PRIMARY_MODEL, prompt, true);
-        setAiModeBadge('web25');
-        return primaryRes;
-      } catch (primaryErr) {
-        console.warn(`[Gemini] ${PRIMARY_MODEL} 連網未啟用或受限 (${primaryErr.status || ''}): ${primaryErr.message}，自動切換至 ${FALLBACK_MODEL}`);
-        if (typeof onFallbackNotify === 'function') onFallbackNotify();
-      }
-
-      // 第二順位：無縫切換回 gemini-3.5-flash-lite 免費標準模式
-      const fallbackRes = await requestGeminiEndpoint(FALLBACK_MODEL, prompt, false);
-      setAiModeBadge('fallback35');
-      return fallbackRes;
     }
 
     async function autoFillWithAI() {
@@ -995,26 +965,21 @@
           document.getElementById('fName').value = name.split('·')[0].trim();
         }
 
-        btn.innerHTML = '<span>🌐 2.5 連網查店中...</span>';
-        const prompt = `請針對以下餐廳線索查詢並提供標準營業資訊，並只回傳純 JSON 物件（不要加 markdown 標記或額外說明文字）：
+        btn.innerHTML = '<span>⏳ AI 補齊中...</span>';
+        const prompt = `請針對以下餐廳線索提供標準資訊，並回傳 JSON 物件：
 餐廳線索：${JSON.stringify(name)}
 補充描述：${JSON.stringify(extraDesc || '無')}
 地區提示：${JSON.stringify(region || '請從線索中的地址或知名分店判斷')}
 
 請輸出包含以下 6 個字串欄位的 JSON 物件：
-{
-  "cleanName": "簡潔易讀的繁體中文或常用店名（去除地址與分隔符號，只保留純店名）",
-  "jpName": "官方日文店名（若為台灣或非日本餐廳則填寫繁體中文全名）",
-  "region": "所在城市或主要商圈（例如：札幌、小樽、比羅夫、俱知安、台北）",
-  "hours": "最新營業時間（24小時制。若該店為滑雪場或季節限定營業，請務必在前方標註起始日期如 12/12起 10:00-15:30；若平假日不同請用 平日 11:30-14:30, 17:00-21:00 | 六日 11:00-22:00 格式）",
-  "closedDays": "最新公休日（例如：週三、無休）",
-  "note": "一句話必點招牌菜、排隊提醒或季節營業注意事項"
-}`;
+- "cleanName": 簡潔易讀的繁體中文或常用店名（去除地址與分隔符號，只保留純店名）
+- "jpName": 官方日文店名（若為台灣或非日本餐廳則填寫繁體中文全名）
+- "region": 所在城市或主要商圈（例如：札幌、小樽、比羅夫、俱知安、台北）
+- "hours": 常見營業時間（24小時制。若線索中包含起始日期如 12/12起 請保留在前方；若平假日不同請用 "平日 11:30-14:30, 17:00-21:00 | 六日 11:00-22:00" 格式）
+- "closedDays": 常見公休日（例如：週三、無休）
+- "note": 一句話必點招牌菜、排隊提醒或季節營業注意事項`;
 
-        const res = await callGeminiSmart(prompt, () => {
-          btn.innerHTML = '<span>✨ 切換 3.5 補齊中...</span>';
-        });
-        const info = res.data;
+        const info = await callGeminiJson(prompt);
 
         if (info.cleanName) {
           document.getElementById('fName').value = info.cleanName;
@@ -1025,12 +990,7 @@
         if (info.closedDays && !document.getElementById('fClosedDays').value) document.getElementById('fClosedDays').value = info.closedDays;
         if (info.note && !document.getElementById('fNote').value) document.getElementById('fNote').value = info.note;
 
-        showToast(
-          res.grounded
-            ? '🌐 已透過 Gemini 2.5 連網查得最新營業資訊，請確認後儲存'
-            : '✨ 已自動切換 3.5 免費模式補齊資料（未連網，請核對季節時間）',
-          'success'
-        );
+        showToast('✨ AI 已自動補齊店家資訊（若為季節限定店請確認開季日期後儲存）', 'success');
       } catch (err) {
         showToast(`AI 查詢失敗：${err.message}`, 'error');
       } finally {
@@ -1047,7 +1007,7 @@
       const btn = document.getElementById('aiRadarBtn');
       const oldHtml = btn.innerHTML;
       btn.disabled = true;
-      btn.innerHTML = '<span>🌐 2.5 連網分析中...</span>';
+      btn.innerHTML = '<span>⏳ AI 分析現在能吃什麼...</span>';
 
       const t = getTargetTimeInfo();
       const tzName = state.timezone === 'Asia/Tokyo' ? '日本時間 (JST)' : '台灣時間 (CST)';
@@ -1078,29 +1038,13 @@
 位置條件：${locInfo}
 候選清單：${JSON.stringify(candidates)}
 
-請只回傳一個純 JSON 陣列（不要加 markdown 標記或額外說明文字），格式如下：
-[
-  {
-    "id": "對應清單中的 id",
-    "reason": "推薦原因（說明為何適合目前日期時間與地點、距離打烊時間或必點亮點）"
-  }
-]`;
+請回傳一個 JSON 陣列，每個元素包含 "id"（對應清單中的 id）與 "reason"（推薦原因，說明為何適合目前日期時間與地點、距離打烊時間或必點亮點）。`;
 
-        const res = await callGeminiSmart(prompt, () => {
-          btn.innerHTML = '<span>✨ 切換 3.5 分析中...</span>';
-        });
-        const picks = res.data;
+        const picks = await callGeminiJson(prompt);
         const list = Array.isArray(picks) ? picks : (picks.recommendations || []);
 
         const box = document.getElementById('aiResultBox');
-        const iconEl = document.getElementById('aiResultIcon');
-        const titleEl = document.getElementById('aiResultTitle');
         const content = document.getElementById('aiResultContent');
-
-        iconEl.textContent = res.grounded ? '🌐' : '✨';
-        titleEl.textContent = res.grounded
-          ? 'AI 即時食物找尋建議（Gemini 2.5 連網查證）'
-          : 'AI 即時食物找尋建議（Gemini 3.5 免費模式）';
 
         if (!list.length) {
           content.innerHTML = `<p class="text-slate-300">目前時段清單中沒有明確營業中的店家，建議放寬地區篩選或查看居酒屋／24小時選項。</p>`;
@@ -1266,8 +1210,8 @@
       }
       if (showAllBtn) {
         showAllBtn.className = isShowingAll && state.viewMode === 'compact'
-          ? 'flex-1 py-2.5 px-3.5 rounded-xl bg-amber-500/20 border border-amber-500 text-amber-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow transition active:scale-[0.99]'
-          : 'flex-1 py-2.5 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow transition active:scale-[0.99]';
+          ? 'flex-1 py-2.5 px-3 rounded-xl bg-amber-500/20 border border-amber-500 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]'
+          : 'flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]';
       }
 
       countLabel.textContent = shown === total
@@ -1503,13 +1447,23 @@
       document.getElementById('settingsModal').classList.add('hidden');
     }
 
-    function saveSettings() {
+    async function saveSettings() {
       state.gasUrl = document.getElementById('cfgGasUrl').value.trim();
       state.apiKey = document.getElementById('cfgApiKey').value.trim();
       localStorage.setItem('ff_gas_url', state.gasUrl);
       localStorage.setItem('ff_api_key', state.apiKey);
       closeSettingsModal();
-      showToast('✅ 連線設定已儲存', 'success');
+      showToast('✅ 連線設定已儲存，正在同步試算表...', 'success');
+
+      if (state.gasUrl && state.apiKey) {
+        try {
+          await fetch(state.gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'saveConfig', apiKey: state.apiKey })
+          });
+        } catch (e) {}
+      }
       syncFromSheet(true);
     }
 
