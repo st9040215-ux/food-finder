@@ -126,9 +126,9 @@
       <input type="hidden" id="editId" />
 
       <div>
-        <label class="block text-xs text-slate-400 mb-1">店名或想吃的料理 *（可直接貼上 Google 地圖連結）</label>
+        <label class="block text-xs text-slate-400 mb-1">店名或直接貼上 Google Maps 連結 *</label>
         <div class="flex gap-2">
-          <input type="text" id="fName" oninput="handleSmartPaste(this.value)" placeholder="例：根室花丸、達摩成吉思汗" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+          <input type="text" id="fName" oninput="handleSmartPaste(this.value)" placeholder="輸入店名或貼上地圖連結，再按 AI 補齊" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
           <button type="button" onclick="autoFillWithAI()" id="aiFillBtn" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 flex items-center gap-1 transition">
             <span>✨ AI 補齊</span>
           </button>
@@ -166,7 +166,7 @@
       </div>
 
       <div>
-        <label class="block text-xs text-slate-400 mb-1">Google Maps 連結（留空則自動產生搜尋導航）</label>
+        <label class="block text-xs text-slate-400 mb-1">Google Maps 連結（貼上後可直接按上方「✨ AI 補齊」）</label>
         <input type="url" id="fGoogleMapUrl" placeholder="https://maps.app.goo.gl/..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
       </div>
 
@@ -417,7 +417,7 @@
       return { code: 'closed', badge: '🔴 已打烊 / 未營業', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
     }
 
-    // ====== 4. Google 試算表雙向同步 ======
+    // ====== 4. Google 試算表雙向同步與短網址解析 ======
     function setSyncStatus(status, text) {
       const dot = document.getElementById('syncDot');
       const label = document.getElementById('syncText');
@@ -487,6 +487,23 @@
       }
     }
 
+    async function resolveMapUrlViaGAS(mapUrl) {
+      // 若為長網址，先直接從網址列擷取店名
+      const directPlace = mapUrl.match(/\/maps\/place\/([^\/\@\?]+)/);
+      if (directPlace && directPlace[1]) {
+        return decodeURIComponent(directPlace[1].replace(/\+/g, ' '));
+      }
+      if (!state.gasUrl) return '';
+      const res = await fetch(state.gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'resolveMap', url: mapUrl })
+      });
+      if (!res.ok) return '';
+      const data = await res.json();
+      return data?.title || '';
+    }
+
     // ====== 5. Google Maps / 即時公休直搜 / Tabelog 連結產生器 ======
     function getGoogleMapLink(item) {
       if (item.googleMapUrl && /^https?:\/\//i.test(item.googleMapUrl)) {
@@ -511,14 +528,31 @@
     }
 
     function handleSmartPaste(val) {
-      const trimmed = val.trim();
-      if (/^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|www\.google\.com\/maps)/i.test(trimmed)) {
-        document.getElementById('fGoogleMapUrl').value = trimmed;
-        document.getElementById('fName').value = '';
-        showToast('📍 已自動將連結歸類至 Google Maps 欄位', 'info');
-      } else if (/^https?:\/\/tabelog\.com/i.test(trimmed)) {
-        document.getElementById('fTabelogUrl').value = trimmed;
-        document.getElementById('fName').value = '';
+      // 支援手機 Google Maps 分享複製「店名 + 地址 + 短網址」或純網址
+      const mapRegex = /(https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|www\.google\.com\/maps|www\.google\.co\.jp\/maps)\S+)/i;
+      const tabelogRegex = /(https?:\/\/tabelog\.com\S+)/i;
+
+      const mapMatch = val.match(mapRegex);
+      if (mapMatch) {
+        const url = mapMatch[1].trim();
+        const restText = val.replace(url, '').trim();
+        document.getElementById('fGoogleMapUrl').value = url;
+        document.getElementById('fName').value = restText;
+        showToast(
+          restText
+            ? '📍 已自動分離店名與 Google Maps 連結，按「✨ AI 補齊」即可完成'
+            : '📍 已歸類至 Google Maps 連結，直接按「✨ AI 補齊」即可自動抓店名',
+          'info'
+        );
+        return;
+      }
+
+      const tabMatch = val.match(tabelogRegex);
+      if (tabMatch) {
+        const url = tabMatch[1].trim();
+        const restText = val.replace(url, '').trim();
+        document.getElementById('fTabelogUrl').value = url;
+        document.getElementById('fName').value = restText;
         showToast('🍽️ 已自動將連結歸類至 Tabelog 欄位', 'info');
       }
     }
@@ -546,20 +580,37 @@
     }
 
     async function autoFillWithAI() {
-      const name = document.getElementById('fName').value.trim();
+      let name = document.getElementById('fName').value.trim();
       const region = document.getElementById('fRegion').value.trim();
-      if (!name) {
-        showToast('請先輸入餐廳名稱再按 AI 補齊', 'error');
+      const mapUrl = document.getElementById('fGoogleMapUrl').value.trim();
+
+      if (!name && !mapUrl) {
+        showToast('請先輸入餐廳名稱或貼上 Google Maps 連結再按 AI 補齊', 'error');
         return;
       }
+
       const btn = document.getElementById('aiFillBtn');
       const oldText = btn.innerHTML;
       btn.disabled = true;
-      btn.innerHTML = '<span>⏳ 查詢中...</span>';
 
       try {
-        const prompt = `請針對餐廳「${name}」（地區提示：${region || '未指定，請依最知名分店推測'}），提供標準資訊並只回傳純 JSON（不要加 markdown 標記或額外說明）：
+        // 若只貼了 Google Maps 連結，先透過 Apps Script 免費展開短網址取得店名
+        if (!name && mapUrl) {
+          btn.innerHTML = '<span>📍 解析連結中...</span>';
+          const resolvedTitle = await resolveMapUrlViaGAS(mapUrl);
+          if (!resolvedTitle) {
+            throw new Error('無法從此短網址自動讀取店名（請確認已更新 Apps Script 或手動補填店名）');
+          }
+          name = resolvedTitle;
+        }
+
+        btn.innerHTML = '<span>⏳ AI 補齊中...</span>';
+        const prompt = `請針對以下餐廳線索提供標準資訊，並只回傳純 JSON（不要加 markdown 標記或額外說明）：
+餐廳線索：「${name}」
+地區提示：「${region || '請從線索或知名分店判斷'}」
+
 {
+  "cleanName": "簡潔易讀的繁體中文或常用店名（若線索包含地址與分隔符號，請只保留純店名）",
   "jpName": "官方日文店名（若為台灣或非日本餐廳則填寫繁體中文全名）",
   "region": "所在城市或主要商圈（例如：札幌、小樽、比羅夫、台北）",
   "hours": "常見營業時間（24小時制，例如：11:30-14:30, 17:00-22:00）",
@@ -571,6 +622,9 @@
         if (!jsonMatch) throw new Error('AI 回傳格式無法解析');
         const info = JSON.parse(jsonMatch[0]);
 
+        if (!document.getElementById('fName').value.trim()) {
+          document.getElementById('fName').value = info.cleanName || name.split('·')[0].trim();
+        }
         if (info.jpName && !document.getElementById('fJpName').value) document.getElementById('fJpName').value = info.jpName;
         if (info.region && !document.getElementById('fRegion').value) document.getElementById('fRegion').value = info.region;
         if (info.hours && !document.getElementById('fHours').value) document.getElementById('fHours').value = info.hours;
