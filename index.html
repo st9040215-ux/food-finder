@@ -1,1024 +1,2084 @@
-const SHEET_NAME = 'List';
-const PRIMARY_MODEL = 'gemini-3.5-flash-lite';
-const BACKUP_MODEL = 'gemini-4-hydrogen';
-
-function doGet(e) {
-  try {
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
-    const data = sheet.getDataRange().getValues();
-    const rows = [];
-
-    if (data.length > 1) {
-      const headers = data[0];
-      for (let r = 1; r < data.length; r++) {
-        const obj = {};
-        headers.forEach((h, i) => obj[h] = data[r][i]);
-        rows.push(obj);
-      }
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>食物找尋｜美食共享雷達</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="食物找尋" />
+  <meta name="theme-color" content="#0f172a" />
+  <link id="pwa-manifest" rel="manifest" />
+  <link id="apple-icon" rel="apple-touch-icon" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background-color: #0f172a;
+      color: #f8fafc;
+      padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+      -webkit-tap-highlight-color: transparent;
     }
-
-    if (e && e.parameter && e.parameter.mode === 'full') {
-      const props = PropertiesService.getScriptProperties();
-      return jsonResponse({
-        items: rows,
-        savedLists: getSavedListsFromProps(),
-        apiKey: props.getProperty('GEMINI_API_KEY') || ''
-      });
+    .safe-top-header {
+      padding-top: calc(0.75rem + env(safe-area-inset-top));
+      padding-left: calc(1rem + env(safe-area-inset-left));
+      padding-right: calc(1rem + env(safe-area-inset-right));
     }
-    return jsonResponse(rows);
-  } catch (err) {
-    return jsonResponse({ status: 'error', error: err.message || String(err) });
-  }
-}
-
-function doPost(e) {
-  try {
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
-    const payload = JSON.parse(e.postData.contents);
-    const props = PropertiesService.getScriptProperties();
-
-    if (payload.action === 'lookupHours') {
-      const apiKey = props.getProperty('GEMINI_API_KEY');
-      const name = String(payload.name || '').trim().slice(0, 150);
-      const region = String(payload.region || '').trim().slice(0, 100);
-      const mapUrl = String(payload.mapUrl || '').trim().slice(0, 1500);
-      if (!apiKey) throw new Error('Apps Script 尚未設定 GEMINI_API_KEY');
-      if (!name || (!region && !mapUrl)) throw new Error('請提供店名及地區，或店家地圖連結');
-      return jsonResponse({ status: 'ok', ...lookupRestaurantHours(apiKey, { name, region, mapUrl }) });
+    .safe-toast {
+      top: calc(4.5rem + env(safe-area-inset-top));
     }
-
-    // 1. 儲存連線設定
-    if (payload.action === 'saveConfig') {
-      if (payload.apiKey !== undefined && String(payload.apiKey).trim() !== '') {
-        props.setProperty('GEMINI_API_KEY', String(payload.apiKey).trim());
-      }
-      if (Array.isArray(payload.savedLists)) {
-        props.setProperty('SAVED_MAP_LISTS', JSON.stringify(payload.savedLists));
-      }
-      return jsonResponse({ status: 'ok' });
+    .safe-modal-sheet {
+      padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));
     }
-
-    // 2. 儲存／同步已記憶的多組 Google Maps 清單
-    if (payload.action === 'saveMapLists') {
-      if (Array.isArray(payload.savedLists)) {
-        props.setProperty('SAVED_MAP_LISTS', JSON.stringify(payload.savedLists));
-      }
-      return jsonResponse({ status: 'ok', savedLists: getSavedListsFromProps() });
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .glass-card {
+      background: rgba(30, 41, 59, 0.85);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.15);
     }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-amber-500 selection:text-slate-900">
 
-    // 3. 解析單一 Google Maps 短網址
-    if (payload.action === 'resolveMap') {
-      const result = resolveMapUrl(payload.url);
-      return jsonResponse({ status: 'ok', ...result });
-    }
+  <!-- 頂部狀態列（已加入動態島安全距離） -->
+  <header class="sticky top-0 z-30 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 pb-2.5 safe-top-header">
+    <div class="max-w-2xl mx-auto">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-2xl shrink-0">🍜</span>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <h1 class="text-lg font-bold tracking-tight text-white leading-tight">食物找尋</h1>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-semibold">同步地圖清單</span>
+            </div>
+            <div class="flex items-center gap-1.5 text-xs text-slate-400 flex-wrap mt-0.5">
+              <span id="liveClock" class="font-mono text-amber-400 font-semibold">--:--:--</span>
+              <button onclick="toggleTimezone()" id="tzBtn" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition">
+                🇯🇵 日本時間
+              </button>
+              <button onclick="openDateSimModal()" id="simDateBtn" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition" title="模擬指定日期與幾點幾分">
+                🕒 模擬時間
+              </button>
+            </div>
+          </div>
+        </div>
 
-    // 4. 匯入並同步 Google Maps 清單（含座標地理圍欄、真實網頁抓取、三層去重）
-    if (payload.action === 'importMapList') {
-      if (payload.apiKey && String(payload.apiKey).trim() !== '') {
-        props.setProperty('GEMINI_API_KEY', String(payload.apiKey).trim());
-      }
-      const ownerName = String(payload.owner || payload.proposer || '').trim();
-      const result = importPlacesFromSharedList(
-        payload.url || '',
-        ownerName,
-        payload.rawText || ''
-      );
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button onclick="syncFromSheet(true)" id="syncBtn" title="重新整理試算表" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 flex items-center gap-1 transition">
+            <span id="syncDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+            <span id="syncText">未連線</span>
+          </button>
+          <button onclick="openSettingsModal()" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition" title="連線設定">
+            ⚙️
+          </button>
+        </div>
+      </div>
 
-      if (payload.saveList && payload.url && !payload.rawText) {
-        const lists = getSavedListsFromProps();
-        const cleanUrl = String(payload.url).trim();
-        const existingIdx = lists.findIndex(x => x.url === cleanUrl);
-        const resolvedTitle = String(payload.title || result.listTitle || 'Google Maps 清單').trim();
-        if (existingIdx !== -1) {
-          lists[existingIdx].owner = ownerName || lists[existingIdx].owner;
-          if (!lists[existingIdx].title || lists[existingIdx].title === 'Google Maps 清單') {
-            lists[existingIdx].title = resolvedTitle;
-          }
-          lists[existingIdx].autoDaily = payload.autoDaily !== false;
-        } else {
-          lists.push({
-            id: String(Date.now()),
-            title: resolvedTitle,
-            url: cleanUrl,
-            owner: ownerName || '未命名',
-            autoDaily: payload.autoDaily !== false
-          });
-        }
-        props.setProperty('SAVED_MAP_LISTS', JSON.stringify(lists));
-      }
+      <!-- GPS 與 AI 雷達主按鈕列 -->
+      <div class="mt-2.5 flex gap-2">
+        <button onclick="getGPSLocation()" id="gpsBtn" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 shrink-0 transition">
+          <span>📍</span>
+          <span id="gpsLabel">抓目前位置</span>
+        </button>
+        <button onclick="runAIRadar()" id="aiRadarBtn" class="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs sm:text-sm shadow-lg shadow-amber-500/20 flex items-center justify-center gap-1.5 transition active:scale-[0.99]">
+          <span>🧭</span>
+          <span>問 AI 現在吃什麼</span>
+        </button>
+      </div>
+    </div>
+  </header>
 
-      return jsonResponse({
-        status: 'ok',
-        ...result,
-        savedLists: getSavedListsFromProps()
-      });
-    }
+  <!-- 主內容區 -->
+  <main class="max-w-2xl mx-auto px-4 pt-3 space-y-3">
 
-    // 5. 手動觸發立即巡檢更新
-    if (payload.action === 'dailyRefresh') {
-      if (payload.apiKey && String(payload.apiKey).trim() !== '') {
-        props.setProperty('GEMINI_API_KEY', String(payload.apiKey).trim());
-      }
-      const summary = dailyUpdateAllRestaurants();
-      return jsonResponse({ status: 'ok', ...summary });
-    }
+    <!-- 模擬時間提示橫幅（僅在啟用模擬時顯示） -->
+    <div id="simBanner" class="hidden bg-sky-950/90 border border-sky-500/50 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2 text-xs text-sky-200">
+      <span id="simBannerText">🕒 目前正在模擬指定時間的營業狀態</span>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button onclick="openDateSimModal()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-500/40 font-semibold">調整</button>
+        <button onclick="clearSimDateTime()" class="px-2 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/35 text-sky-100 font-semibold">恢復即時</button>
+      </div>
+    </div>
 
-    const data = sheet.getDataRange().getValues();
-    const headers = data[0];
+    <!-- AI 推薦結果區塊（預設隱藏） -->
+    <section id="aiResultBox" class="hidden glass-card rounded-2xl p-4 border-amber-500/40 shadow-xl">
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center gap-2">
+          <span class="text-lg">✨</span>
+          <h2 class="font-bold text-amber-400 text-sm">AI 即時食物找尋建議</h2>
+        </div>
+        <button onclick="document.getElementById('aiResultBox').classList.add('hidden')" class="text-slate-400 hover:text-white text-xs px-2 py-1">✕ 關閉</button>
+      </div>
+      <div id="aiResultContent" class="text-sm text-slate-200 space-y-2.5 leading-relaxed"></div>
+    </section>
 
-    if (payload.action === 'add') {
-      const item = payload.item;
-      const newRow = headers.map(h => item[h] !== undefined ? item[h] : '');
-      sheet.appendRow(newRow);
-      return jsonResponse({ status: 'added', id: item.id });
-    }
+    <div class="flex items-center gap-2 text-xs">
+      <button id="findMissingHoursBtn" onclick="findMissingHours()" class="text-amber-300 underline">搜尋缺漏的營業時間</button>
+      <span id="missingHoursProgress" aria-live="polite"></span>
+    </div>
 
-    if (payload.action === 'update' || payload.action === 'delete') {
-      const idColIndex = headers.indexOf('id');
-      for (let i = 1; i < data.length; i++) {
-        if (String(data[i][idColIndex]) === String(payload.id)) {
-          if (payload.action === 'delete') {
-            sheet.deleteRow(i + 1);
-            return jsonResponse({ status: 'deleted' });
-          } else {
-            Object.keys(payload.fields).forEach(key => {
-              const colIdx = headers.indexOf(key);
-              if (colIdx !== -1) {
-                sheet.getRange(i + 1, colIdx + 1).setValue(payload.fields[key]);
-              }
-            });
-            return jsonResponse({ status: 'updated' });
-          }
-        }
-      }
-    }
-    return jsonResponse({ status: 'not_found' });
-  } catch (err) {
-    return jsonResponse({ status: 'error', error: err.message || String(err) });
-  }
-}
+    <!-- 一鍵顯示所有食物清單 ＋ 匯入Google清單 ＋ 更新營業列 -->
+    <div class="grid grid-cols-12 gap-1.5">
+      <button onclick="showAllFoodList()" id="showAllBtn" class="col-span-5 py-2.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]">
+        <span>📋</span>
+        <span id="showAllBtnText" class="truncate">所有食物清單</span>
+      </button>
+      <button onclick="openImportListModal()" class="col-span-4 py-2.5 px-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-500/50 text-indigo-200 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]" title="管理並匯入你和朋友的 Google Maps 清單">
+        <span>📥</span>
+        <span id="importListBtnText" class="truncate">地圖清單</span>
+      </button>
+      <button onclick="triggerDailyRefreshNow()" id="refreshAllBtn" class="col-span-3 py-2.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1 transition" title="立即巡檢最新營業狀態">
+        <span>🔄 更新</span>
+      </button>
+    </div>
 
-// ====== 座標與地址地理圍欄判定（徹底避免台灣店家被誤判為札幌） ======
-function detectGeoRegionFromCoordsAndAddress(lat, lng, addressStr) {
-  const addr = String(addressStr || '');
+    <!-- 狀態篩選列（含獨立的「⛔ 暫停營業」篩選） -->
+    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+      <button onclick="setStatusFilter('all')" data-filter="all" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500 text-slate-950 shrink-0 transition">全部</button>
+      <button onclick="setStatusFilter('open')" data-filter="open" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">🟢 現在有開</button>
+      <button onclick="setStatusFilter('top')" data-filter="top" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">🔥 熱門想吃</button>
+      <button onclick="setStatusFilter('unvisited')" data-filter="unvisited" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">⏳ 還沒吃過</button>
+      <button onclick="setStatusFilter('visited')" data-filter="visited" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">✅ 已攻略</button>
+      <button onclick="setStatusFilter('suspended')" data-filter="suspended" class="filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">⛔ 暫停營業</button>
+    </div>
 
-  // 1. 經緯度硬性判定（台灣本島與離島：緯度 21.8~25.4、經度 119.3~122.1）
-  const isTaiwanCoord = (
-    typeof lat === 'number' && typeof lng === 'number' &&
-    lat >= 21.8 && lat <= 25.4 && lng >= 119.3 && lng <= 122.1
-  );
-  const isTaiwanAddr = /台灣|臺灣|Taiwan|新北|台北|臺北|桃園|新竹|苗栗|台中|臺中|彰化|南投|雲林|嘉義|台南|臺南|高雄|屏東|宜蘭|花蓮|台東|臺東|基隆|新莊|板橋|三重|中和|永和|蘆洲|淡水|林口|信義區|大安區|中山區|松山區|中正區|萬華區|士林區|北投區|內湖區|南港區|文山區/.test(addr);
+    <!-- 提案人篩選列（你與朋友各自名稱） -->
+    <div id="proposerBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
 
-  if (isTaiwanCoord || isTaiwanAddr) {
-    let subRegion = '台灣';
-    if (/新莊/.test(addr)) subRegion = '新莊';
-    else if (/板橋/.test(addr)) subRegion = '板橋';
-    else if (/三重|蘆洲/.test(addr)) subRegion = '三重蘆洲';
-    else if (/中和|永和/.test(addr)) subRegion = '中永和';
-    else if (/新北/.test(addr)) subRegion = '新北';
-    else if (/台北|臺北|信義|大安|中山|松山|中正|萬華|士林|北投|內湖|南港|文山/.test(addr)) subRegion = '台北';
-    else if (/桃園|中壢/.test(addr)) subRegion = '桃園';
-    else if (/新竹/.test(addr)) subRegion = '新竹';
-    else if (/台中|臺中/.test(addr)) subRegion = '台中';
-    else if (/台南|臺南/.test(addr)) subRegion = '台南';
-    else if (/高雄/.test(addr)) subRegion = '高雄';
-    else if (/宜蘭|羅東|礁溪/.test(addr)) subRegion = '宜蘭';
-    else if (typeof lat === 'number' && typeof lng === 'number') {
-      if (lat >= 24.95 && lat <= 25.22 && lng >= 121.38 && lng <= 121.66) {
-        subRegion = (lng <= 121.48 && lat <= 25.07) ? '新莊' : '雙北';
-      }
-    }
-    return { country: 'TW', lockedRegion: subRegion, hint: `台灣（${subRegion}）` };
-  }
+    <!-- 地區篩選列 -->
+    <div id="regionBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
 
-  // 2. 北海道細分區域座標圍欄
-  if (typeof lat === 'number' && typeof lng === 'number' && lat >= 41.3 && lat <= 45.6 && lng >= 139.3 && lng <= 145.9) {
-    let hkRegion = '北海道';
-    if (/倶知安|Kutchan/i.test(addr) || (lat >= 42.88 && lat <= 42.93 && lng >= 140.72 && lng <= 140.78)) {
-      hkRegion = '俱知安';
-    } else if (/比羅夫|ヒラフ|Hirafu|ニセコ|Niseko/i.test(addr) || (lat >= 42.78 && lat <= 42.88 && lng >= 140.63 && lng <= 140.74)) {
-      hkRegion = '比羅夫';
-    } else if (/小樽|Otaru/i.test(addr) || (lat >= 43.15 && lat <= 43.25 && lng >= 140.95 && lng <= 141.05)) {
-      hkRegion = '小樽';
-    } else if (/新千歳|千歳|Chitose/i.test(addr) || (lat >= 42.76 && lat <= 42.85 && lng >= 141.62 && lng <= 141.72)) {
-      hkRegion = '新千歲機場';
-    } else if (/洞爺|Toya/i.test(addr) || (lat >= 42.54 && lat <= 42.62 && lng >= 140.75 && lng <= 140.88)) {
-      hkRegion = '洞爺湖';
-    } else if (/登別|Noboribetsu/i.test(addr) || (lat >= 42.44 && lat <= 42.52 && lng >= 141.12 && lng <= 141.18)) {
-      hkRegion = '登別';
-    } else if (/富良野|Furano/i.test(addr) || (lat >= 43.30 && lat <= 43.40 && lng >= 142.34 && lng <= 142.45)) {
-      hkRegion = '富良野';
-    } else if (/美瑛|Biei/i.test(addr) || (lat >= 43.55 && lat <= 43.65 && lng >= 142.42 && lng <= 142.52)) {
-      hkRegion = '美瑛';
-    } else if (/函館|Hakodate/i.test(addr) || (lat >= 41.74 && lat <= 41.84 && lng >= 140.70 && lng <= 140.78)) {
-      hkRegion = '函館';
-    } else if (/旭川|Asahikawa/i.test(addr) || (lat >= 43.74 && lat <= 43.80 && lng >= 142.33 && lng <= 142.42)) {
-      hkRegion = '旭川';
-    } else if (/札幌|Sapporo|すすきの|大通|狸小路/i.test(addr) || (lat >= 42.98 && lat <= 43.14 && lng >= 141.28 && lng <= 141.45)) {
-      hkRegion = '札幌';
-    }
-    return { country: 'JP', lockedRegion: hkRegion, hint: `日本北海道（${hkRegion}）` };
-  }
+    <!-- 搜尋框與檢視切換 -->
+    <div class="flex items-center gap-2">
+      <div class="relative flex-1">
+        <input type="text" id="searchInput" autocomplete="off" oninput="renderList()" placeholder="搜尋店名、日文名稱、地區、提案人或備註..." class="w-full bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500" />
+        <span class="absolute left-3 top-2.5 text-slate-400 text-sm">🔍</span>
+      </div>
+      <button onclick="toggleViewMode()" id="viewModeBtn" class="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 shrink-0 transition">
+        🗂️ 卡片檢視
+      </button>
+    </div>
 
-  return { country: 'UNKNOWN', lockedRegion: '', hint: '' };
-}
+    <!-- 清單筆數統計與快速重置列 -->
+    <div class="flex items-center justify-between text-xs text-slate-400 px-0.5">
+      <span id="listCountLabel">載入中...</span>
+      <button onclick="showAllFoodList()" id="resetFilterBtn" class="hidden text-amber-400 hover:text-amber-300 underline font-semibold">清除篩選看全部</button>
+    </div>
 
-function getSavedListsFromProps() {
-  const props = PropertiesService.getScriptProperties();
-  const raw = props.getProperty('SAVED_MAP_LISTS');
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    } catch (e) {}
-  }
-  const legacy = (props.getProperty('SHARED_LIST_URLS') || '')
-    .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  return legacy.map((url, idx) => ({
-    id: 'legacy_' + idx,
-    title: '追蹤清單 ' + (idx + 1),
-    url,
-    owner: '朋友清單',
-    autoDaily: true
-  }));
-}
+    <!-- 餐廳卡片 / 完整清單容器 -->
+    <div id="restaurantList" class="space-y-3"></div>
+  </main>
 
-function importPlacesFromSharedList(listUrl, customOwner, rawPastedText) {
-  const apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '';
-  if (!apiKey) {
-    throw new Error('尚未設定 Gemini API Key，請先在右上角「⚙️ 連線設定」填入並按儲存');
-  }
+  <!-- 右下角新增按鈕 -->
+  <button onclick="openAddModal()" style="bottom: calc(1.5rem + env(safe-area-inset-bottom));" class="fixed right-5 z-30 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-3.5 rounded-full shadow-2xl shadow-amber-500/30 flex items-center gap-1.5 text-sm transition active:scale-95">
+    <span class="text-lg leading-none">＋</span>
+    <span>新增食物</span>
+  </button>
 
-  let listTitle = '';
-  let placesToProcess = [];
-  let promptSourceSection = '';
-  const cleanPasted = String(rawPastedText || '').trim();
-  const cleanUrl = String(listUrl || '').trim();
-  const isLiveUrlSync = !cleanPasted && Boolean(cleanUrl);
+  <!-- 管理與匯入多組 Google Maps 清單彈窗 -->
+  <div id="importListModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-t-3xl sm:rounded-2xl max-h-[88vh] overflow-y-auto p-5 space-y-4 safe-modal-sheet">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-base font-bold text-white">📥 管理與匯入 Google Maps 清單</h3>
+        <button onclick="closeImportListModal()" class="text-slate-400 hover:text-white text-lg px-2">✕</button>
+      </div>
 
-  if (cleanPasted) {
-    listTitle = '貼上清單文字';
-    promptSourceSection = `以下是使用者從 Google Maps 清單網頁直接複製貼上的文字內容：\n${cleanPasted.slice(0, 15000)}`;
-  } else {
-    const rawList = fetchSharedGoogleMapsList(cleanUrl);
-    if (!rawList.places || rawList.places.length === 0) {
-      throw new Error('Google 擋下自動讀取（或此清單未設為公開）。請直接打開該連結，全選複製清單文字貼到下方「方式 2」框即可匯入！');
-    }
-    listTitle = rawList.listTitle || '';
-    placesToProcess = rawList.places.slice(0, 100).map(p => {
-      const geo = detectGeoRegionFromCoordsAndAddress(p.lat, p.lng, p.address);
-      return { ...p, geo };
-    });
-    promptSourceSection = `原始地點清單（共 ${placesToProcess.length} 筆，已附帶經緯度地理圍欄判定結果）：\n${JSON.stringify(placesToProcess.map((p, idx) => ({
-      idx,
-      name: p.name,
-      address: p.address,
-      geoLockedRegion: p.geo.lockedRegion || '請依地址判斷',
-      country: p.geo.country,
-      friendNote: p.note
-    })))}`;
-  }
+      <!-- 已記憶的多組清單區塊 -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-amber-300">📌 已永久記憶的清單（你與朋友各自連結）</span>
+          <span id="savedListsCount" class="text-[11px] text-slate-400">0 組</span>
+        </div>
+        <div id="savedListsContainer" class="space-y-2"></div>
+      </div>
 
-  const proposerLabel = customOwner || (listTitle ? listTitle : '未命名');
+      <hr class="border-slate-800" />
 
-  const prompt = `你是旅遊美食資料整理助手。請從以下資料中辨識所有地點，並嚴格過濾出「吃的／喝的餐飲店家」（包含餐廳、拉麵、燒肉、居酒屋、壽司、湯咖哩、咖啡廳、甜點、麵包店、小吃、美食街、酒吧），同時徹底排除「非餐飲地點」（飯店民宿、滑雪場纜車/雪道、風景區、神社寺廟、車站機場設施、租車行、溫泉、純購物商場、清單標題文字）。
+      <!-- 新增並匯入新清單表單 -->
+      <div class="space-y-3">
+        <p class="text-xs font-bold text-white">➕ 新增／匯入 Google Maps 清單（自動過濾吃的＋去除重複）</p>
 
-${promptSourceSection}
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">擁有者名稱（你或朋友）*</label>
+            <input type="text" id="impOwner" placeholder="例：Noah 或 雞堡" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">清單備註名稱（選填）</label>
+            <input type="text" id="impTitle" placeholder="例：北海道美食、雪場餐廳" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+          </div>
+        </div>
 
-【嚴格規則 - 務必遵守】：
-地圖清單來源的餐廳必須回傳原始 idx。保留分店名，不推測地址或營業時間。
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">方式 1：貼上 Google Maps 分享清單連結</label>
+          <input type="url" id="impListUrl" placeholder="https://maps.app.goo.gl/..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
 
-請只回傳一個純 JSON 物件，格式如下：
-{
-  "totalDetected": 偵測到的總地點數量整數,
-  "foodPlaces": [
-    {
-      "idx": 若來自原始地點清單請填對應 idx 數字，若來自貼上文字請填 -1,
-      "cleanName": "簡潔易讀的繁體中文或常用店名",
-      "jpName": "官方日文店名（非日本店家則填繁體中文全名）",
-      "note": "整合原本的備註與簡短特色"
-    }
-  ],
-  "excludedNonFood": ["被排除的非餐飲地點名稱1", "被排除的非餐飲地點名稱2"]
-}`;
+        <div class="flex items-center justify-between gap-2 bg-slate-800/70 border border-slate-700 rounded-xl px-3 py-2">
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" id="impSaveList" checked class="accent-amber-500 w-4 h-4" />
+            <span class="text-xs text-slate-200">永久記住此清單連結</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" id="impAutoDaily" checked class="accent-emerald-500 w-4 h-4" />
+            <span class="text-xs text-slate-200">每日自動追蹤增減</span>
+          </label>
+        </div>
 
-  const aiResult = callGeminiWithRetryInGas(apiKey, prompt, true);
-  if (!aiResult || !Array.isArray(aiResult.foodPlaces)) {
-    throw new Error('AI 過濾餐飲資料時回傳格式異常，請稍後再試');
-  }
+        <details class="bg-slate-800/40 border border-slate-800 rounded-xl px-3 py-2">
+          <summary class="text-xs text-slate-400 cursor-pointer select-none">方式 2：貼上複製的清單文字（若清單未完全公開時使用）</summary>
+          <textarea id="impListText" rows="3" placeholder="開啟 Google Maps 清單網頁後按 Ctrl+A 全選複製貼在這裡..." class="mt-2 w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
+        </details>
+      </div>
 
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
-  const data = sheet.getDataRange().getValues();
-  const headers = data[0].map(h => String(h).trim());
-  const colMap = {};
-  headers.forEach((h, i) => colMap[h] = i);
+      <!-- 匯入與過濾結果報告區 -->
+      <div id="importResultBox" class="hidden bg-slate-800/95 border border-slate-700 rounded-xl p-3.5 space-y-2 text-xs"></div>
 
-  const existingRows = [];
-  for (let r = 1; r < data.length; r++) {
-    const rawMapUrl = String(data[r][colMap['googleMapUrl']] || '').trim();
-    const urlMeta = extractMetaFromMapUrl(rawMapUrl);
-    existingRows.push({
-      rowNumber: r + 1,
-      id: String(data[r][colMap['id']] || '').trim(),
-      rawName: String(data[r][colMap['name']] || '').trim(),
-      nameKey: normalizePlaceKey(data[r][colMap['name']]),
-      jpNameKey: normalizePlaceKey(data[r][colMap['jpName']]),
-      placeId: urlMeta.placeId,
-      cid: urlMeta.cid,
-      lat: urlMeta.lat,
-      lng: urlMeta.lng,
-      rawProposer: String(data[r][colMap['proposer']] || '').trim(),
-      rawRegion: String(data[r][colMap['region']] || '').trim(),
-      rawJpName: String(data[r][colMap['jpName']] || '').trim(),
-      rawMapUrl,
-      votes: Number(data[r][colMap['votes']]) || 1
-    });
-  }
+      <div class="flex gap-2 pt-1">
+        <button type="button" onclick="closeImportListModal()" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold">關閉</button>
+        <button type="button" onclick="runImportMapList()" id="runImportBtn" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold">記憶並匯入吃的</button>
+      </div>
+    </div>
+  </div>
 
-  let addedCount = 0;
-  let skippedCount = 0;
-  const addedNames = [];
-  const skippedNames = [];
+  <!-- 新增 / 編輯餐廳彈窗 -->
+  <div id="itemModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-t-3xl sm:rounded-2xl max-h-[88vh] overflow-y-auto p-5 space-y-3.5 safe-modal-sheet">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 id="modalTitle" class="text-base font-bold text-white">新增想吃的食物／餐廳</h3>
+        <button onclick="closeAddModal()" class="text-slate-400 hover:text-white text-lg px-2">✕</button>
+      </div>
 
-  aiResult.foodPlaces.forEach((fp, seq) => {
-    const src = Number.isInteger(fp.idx) ? placesToProcess[fp.idx] : undefined;
-    if (isLiveUrlSync && !src) return;
-    const sourcePlace = src || {};
-    const cleanName = String(fp.cleanName || sourcePlace.name || '').trim();
-    if (!cleanName) return;
+      <input type="hidden" id="editId" />
 
-    const geoInfo = sourcePlace.geo || detectGeoRegionFromCoordsAndAddress(sourcePlace.lat, sourcePlace.lng, sourcePlace.address);
-    const region = geoInfo.lockedRegion || '';
-    const jpName = geoInfo.country === 'TW' ? cleanName : String(fp.jpName || '').trim();
-    const hours = '';
-    const closedDays = '';
-    const note = String(sourcePlace.note || fp.note || '').trim();
-    const mapUrl = mapUrlForImportedPlace(sourcePlace, region);
-    if (isLiveUrlSync && !mapUrl) return;
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">店名或直接貼上 Google Maps 連結 *</label>
+        <div class="flex gap-2">
+          <input type="text" id="fName" oninput="handleSmartPaste(this.value)" placeholder="輸入店名或貼上地圖連結，再按 讀取地圖店名" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+          <button type="button" onclick="fillNameFromMap()" id="aiFillBtn" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 flex items-center gap-1 transition">
+            <span>✨ 讀取地圖店名</span>
+          </button>
+        </div>
+      </div>
 
-    const key1 = normalizePlaceKey(cleanName);
-    const key2 = normalizePlaceKey(jpName);
-    const key3 = normalizePlaceKey(sourcePlace.name);
+      <div>
+        <button type="button" id="lookupHoursBtn" onclick="lookupHoursForForm()" class="text-sm text-amber-300 underline">搜尋這間分店的營業時間</button>
+        <div id="lookupHoursResult" class="text-xs text-slate-300 whitespace-pre-line"></div>
+      </div>
 
-    const matched = existingRows.find(er => {
-      if (sourcePlace.placeId && er.placeId) return sourcePlace.placeId === er.placeId;
-      if (sourcePlace.cid && er.cid) return sourcePlace.cid.toLowerCase() === er.cid.toLowerCase();
-      if (mapUrl && er.rawMapUrl === mapUrl) return true;
-      if (![sourcePlace.lat, sourcePlace.lng, er.lat, er.lng].every(Number.isFinite)) return false;
-      const sameName = [key1, key2, key3].some(key => key && [er.nameKey, er.jpNameKey].includes(key));
-      return sameName && haversineMeters(sourcePlace.lat, sourcePlace.lng, er.lat, er.lng) <= 15;
-    });
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">日文原名（提升導航準確度）</label>
+          <input type="text" id="fJpName" placeholder="例：回転寿司 根室花まる" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">地區／商圈</label>
+          <input type="text" id="fRegion" list="regionPresets" placeholder="例：札幌、小樽、比羅夫" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+          <datalist id="regionPresets">
+            <option value="札幌">
+            <option value="小樽">
+            <option value="比羅夫">
+            <option value="俱知安">
+            <option value="新千歲機場">
+            <option value="台北">
+          </datalist>
+        </div>
+      </div>
 
-    if (matched) {
-      skippedCount++;
-      skippedNames.push(matched.rawName || cleanName);
+      <div class="space-y-2">
+        <div class="grid grid-cols-3 gap-2.5">
+          <div class="col-span-2">
+            <label class="block text-xs text-slate-400 mb-1">營業時間（正常時段，暫停營業時仍保留）</label>
+            <input type="text" id="fHours" placeholder="例：12/12起 10:00-15:30" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">每週固定公休</label>
+            <input type="text" id="fClosedDays" placeholder="例：週三、無休" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+          <span class="text-slate-500">快速操作：</span>
+          <button type="button" onclick="insertHoursTemplate('12/12起 ')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700">+ 12/12起</button>
+          <button type="button" onclick="insertHoursTemplate('平日 11:30-14:30, 17:00-21:00 | 六日 11:00-22:00')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700">+ 平假日分開</button>
+          <button type="button" id="toggleSuspendBtn" onclick="toggleSuspendInModal()" class="px-2.5 py-0.5 rounded bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-500/40 font-semibold">⛔ 設為暫停營業</button>
+        </div>
+      </div>
 
-      if (customOwner && colMap['proposer'] !== undefined) {
-        const mergeRes = mergeProposerNames(matched.rawProposer, customOwner);
-        if (mergeRes.text !== matched.rawProposer) {
-          matched.rawProposer = mergeRes.text;
-          sheet.getRange(matched.rowNumber, colMap['proposer'] + 1).setValue(mergeRes.text);
-          if (mergeRes.isNewPerson && colMap['votes'] !== undefined) {
-            matched.votes = (matched.votes || 1) + 1;
-            sheet.getRange(matched.rowNumber, colMap['votes'] + 1).setValue(matched.votes);
-          }
-        }
-      }
-      if (!matched.rawJpName && jpName && colMap['jpName'] !== undefined) {
-        matched.rawJpName = jpName;
-        sheet.getRange(matched.rowNumber, colMap['jpName'] + 1).setValue(jpName);
-      }
-      if (!matched.rawRegion && region && colMap['region'] !== undefined) {
-        matched.rawRegion = region;
-        sheet.getRange(matched.rowNumber, colMap['region'] + 1).setValue(region);
-      }
-      if (!matched.rawMapUrl && mapUrl && colMap['googleMapUrl'] !== undefined) {
-        matched.rawMapUrl = mapUrl;
-        sheet.getRange(matched.rowNumber, colMap['googleMapUrl'] + 1).setValue(mapUrl);
-      }
-    } else {
-      const newId = String(Date.now() + seq);
-      const newItem = {
-        id: newId,
-        name: cleanName,
-        jpName,
-        region,
-        proposer: proposerLabel,
-        hours,
-        closedDays,
-        googleMapUrl: mapUrl,
-        tabelogUrl: '',
-        note,
-        votes: 1,
-        visited: false
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Google Maps 連結（貼上後可直接按上方「✨ 讀取地圖店名」）</label>
+        <input type="url" id="fGoogleMapUrl" placeholder="https://maps.app.goo.gl/..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Tabelog 連結（選填，留空自動產生搜尋）</label>
+        <input type="url" id="fTabelogUrl" placeholder="https://tabelog.com/..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+      </div>
+
+      <div class="grid grid-cols-3 gap-2.5">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">提案人名稱</label>
+          <input type="text" id="fProposer" placeholder="例：Noah" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
+        <div class="col-span-2">
+          <label class="block text-xs text-slate-400 mb-1">備註（必點菜色、排隊技巧）</label>
+          <input type="text" id="fNote" placeholder="例：建議先抽號碼牌、干貝必點" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
+      </div>
+
+      <div class="pt-2 flex gap-2">
+        <button type="button" onclick="closeAddModal()" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold">取消</button>
+        <button type="button" onclick="saveItem()" id="saveItemBtn" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold">儲存並同步</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 模擬日期與幾點幾分預覽彈窗 -->
+  <div id="dateSimModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-sm rounded-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+        <h3 class="text-sm font-bold text-white">🕒 模擬指定日期與幾點幾分</h3>
+        <button onclick="closeDateSimModal()" class="text-slate-400 hover:text-white px-2">✕</button>
+      </div>
+      <p class="text-xs text-slate-400 leading-relaxed">設定旅遊當天的日期與幾點幾分，系統會即時計算所有餐廳的營業中、中場休息或打烊倒數狀態（按「問 AI 現在吃什麼」也會同步套用）。</p>
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">模擬日期</label>
+          <input type="date" id="simDateInput" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">模擬幾點幾分</label>
+          <input type="time" id="simTimeInput" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+        <span class="text-slate-500">常用時段：</span>
+        <button type="button" onclick="setQuickSimTime('12:00')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700">12:00 午餐</button>
+        <button type="button" onclick="setQuickSimTime('15:00')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700">15:00 下午</button>
+        <button type="button" onclick="setQuickSimTime('18:30')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700">18:30 晚餐</button>
+        <button type="button" onclick="setQuickSimTime('21:30')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700">21:30 宵夜</button>
+      </div>
+      <div class="flex gap-2 pt-1">
+        <button type="button" onclick="clearSimDateTime(); closeDateSimModal();" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">恢復即時時間</button>
+        <button type="button" onclick="applySimDateTime()" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold">套用時間預覽</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 連線設定彈窗 -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-t-3xl sm:rounded-2xl max-h-[88vh] overflow-y-auto p-5 space-y-4 safe-modal-sheet">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-base font-bold text-white">⚙️ 個人名稱與試算表連線設定</h3>
+        <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-white text-lg px-2">✕</button>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">1. 你的預設名稱（手動新增餐廳時自動帶入）</label>
+        <input type="text" id="cfgMyName" placeholder="例：Noah" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500" />
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">2. Google Apps Script 網頁應用程式網址（/exec 結尾）</label>
+        <input type="url" id="cfgGasUrl" placeholder="https://script.google.com/macros/s/.../exec" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500" />
+        <button type="button" onclick="copySheetHeaders()" class="mt-1.5 text-xs text-amber-400 hover:text-amber-300 underline">
+          📋 複製試算表第 1 列標題（可直接貼上 List 的 A1）
+        </button>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">3. Gemini API Key（免費層 gemini-3.5-flash-lite，免綁信用卡）</label>
+        <input type="password" id="cfgApiKey" placeholder="AIzaSy..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500" />
+        <p class="mt-1 text-[11px] text-slate-400">已與後端綁定，打開網頁或桌面版 App 時會自動從試算表後端同步金鑰。</p>
+      </div>
+
+      <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-3 space-y-2">
+        <p class="text-xs text-slate-300 font-semibold">分享給旅伴（自動帶入連線設定）</p>
+        <p class="text-[11px] text-slate-400">旅伴點開此連結後會自動綁定同一份 Google 試算表與 API Key。</p>
+        <button type="button" onclick="copyShareLink()" class="w-full py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-amber-300 text-xs font-bold transition">
+          🔗 複製旅伴專屬分享連結
+        </button>
+      </div>
+
+      <div class="flex gap-2 pt-1">
+        <button type="button" onclick="closeSettingsModal()" class="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">關閉</button>
+        <button type="button" onclick="saveSettings()" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold">儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 提示訊息（已避開動態島） -->
+  <div id="toast" class="hidden fixed safe-toast left-1/2 -translate-x-1/2 z-50 max-w-md w-[90%] px-4 py-3 rounded-xl text-xs font-semibold shadow-2xl border transition-all"></div>
+
+  <script>
+    // ====== 1. PWA Manifest 與圖示動態更新 ======
+    function updatePWAManifest() {
+      const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#0f172a"/><text x="50" y="66" font-size="56" text-anchor="middle">🍜</text></svg>`;
+      const iconUrl = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgIcon)));
+      document.getElementById('apple-icon').href = iconUrl;
+
+      const manifest = {
+        name: '食物找尋',
+        short_name: '食物找尋',
+        start_url: location.href,
+        scope: location.origin + location.pathname,
+        display: 'standalone',
+        background_color: '#0f172a',
+        theme_color: '#0f172a',
+        icons: [{ src: iconUrl, sizes: '192x192', type: 'image/svg+xml' }]
       };
-      const newRow = headers.map(h => newItem[h] !== undefined ? newItem[h] : '');
-      sheet.appendRow(newRow);
-      existingRows.push({
-        rowNumber: sheet.getLastRow(),
-        id: newId,
-        rawName: cleanName,
-        nameKey: key1,
-        jpNameKey: key2,
-        placeId: sourcePlace.placeId || '',
-        cid: sourcePlace.cid || '',
-        lat: sourcePlace.lat ?? null,
-        lng: sourcePlace.lng ?? null,
-        rawProposer: proposerLabel,
-        rawRegion: region,
-        rawJpName: jpName,
-        rawMapUrl: mapUrl,
-        votes: 1
+      document.getElementById('pwa-manifest').href =
+        'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifest));
+    }
+
+    // ====== 2. 狀態與設定管理 ======
+    const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzYiMpIHnARjxVnW3UQ0QCI1r9zBIRLIBYpDGVJbxcecbaa-DYya5hKSS_NaR-9q1tb/exec';
+    const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+    const HEADERS = ['id', 'name', 'jpName', 'region', 'proposer', 'hours', 'closedDays', 'googleMapUrl', 'tabelogUrl', 'note', 'votes', 'visited'];
+
+    let state = {
+      gasUrl: localStorage.getItem('ff_gas_url') || DEFAULT_GAS_URL,
+      apiKey: localStorage.getItem('ff_api_key') || '',
+      myName: localStorage.getItem('ff_my_name') || localStorage.getItem('ff_proposer') || '',
+      savedLists: JSON.parse(localStorage.getItem('ff_saved_lists_v2') || '[]'),
+      timezone: localStorage.getItem('ff_tz') || 'Asia/Tokyo',
+      simDate: '',
+      simTime: '',
+      viewMode: localStorage.getItem('ff_view_mode') || 'compact',
+      items: JSON.parse(localStorage.getItem('ff_items') || '[]'),
+      statusFilter: 'all',
+      proposerFilter: 'all',
+      regionFilter: 'all',
+      gps: null
+    };
+
+    function syncUrlQueryWithSettings() {
+      const queryParts = [];
+      if (state.gasUrl) queryParts.push(`gas=${encodeURIComponent(state.gasUrl)}`);
+      if (state.apiKey) queryParts.push(`key=${encodeURIComponent(state.apiKey)}`);
+      const newSearch = queryParts.length ? '?' + queryParts.join('&') : '';
+      if (newSearch && (location.search !== newSearch || location.hash)) {
+        history.replaceState(null, '', location.pathname + newSearch);
+      }
+      updatePWAManifest();
+    }
+
+    (function parseShareParams() {
+      const rawSearch = window.location.search.startsWith('?') ? window.location.search.slice(1) : '';
+      const rawHash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+      const params = new URLSearchParams(rawSearch || rawHash);
+      let updated = false;
+      if (params.get('gas')) {
+        state.gasUrl = params.get('gas').trim();
+        localStorage.setItem('ff_gas_url', state.gasUrl);
+        updated = true;
+      } else if (!localStorage.getItem('ff_gas_url') && DEFAULT_GAS_URL) {
+        state.gasUrl = DEFAULT_GAS_URL;
+        localStorage.setItem('ff_gas_url', state.gasUrl);
+      }
+      if (params.get('key')) {
+        state.apiKey = params.get('key').trim();
+        localStorage.setItem('ff_api_key', state.apiKey);
+        updated = true;
+      }
+      syncUrlQueryWithSettings();
+      if (updated) {
+        setTimeout(() => showToast('✅ 已套用連線設定（加入書籤或桌面捷徑皆會保留）', 'success'), 300);
+      }
+    })();
+
+    function showToast(msg, type = 'info') {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'fixed safe-toast left-1/2 -translate-x-1/2 z-50 max-w-md w-[90%] px-4 py-3 rounded-xl text-xs font-semibold shadow-2xl border transition-all ';
+      if (type === 'error') el.className += 'bg-rose-950/95 border-rose-500 text-rose-100';
+      else if (type === 'success') el.className += 'bg-emerald-950/95 border-emerald-500 text-emerald-100';
+      else el.className += 'bg-slate-800/95 border-amber-500/60 text-amber-100';
+      el.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 5800);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // ====== 3. 即時時鐘與日期／幾點幾分模擬引擎 ======
+    function getTargetTimeInfo() {
+      const now = new Date();
+      const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: state.timezone,
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        weekday: 'short', hour12: false
       });
-      addedCount++;
-      addedNames.push(cleanName);
-    }
-  });
+      const parts = {};
+      fmt.formatToParts(now).forEach(p => parts[p.type] = p.value);
+      let hour = parseInt(parts.hour, 10) % 24;
+      let minute = parseInt(parts.minute, 10);
+      let second = parts.second;
+      const dayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+      const zhDays = ['日', '一', '二', '三', '四', '五', '六'];
 
-  const totalFound = cleanPasted
-    ? (Number(aiResult.totalDetected) || (aiResult.foodPlaces.length + (aiResult.excludedNonFood || []).length))
-    : placesToProcess.length;
+      let year = parts.year;
+      let month = parts.month;
+      let day = parts.day;
+      let dayIdx = dayMap[parts.weekday] ?? 0;
 
-  return {
-    listTitle,
-    totalFound,
-    foodCount: aiResult.foodPlaces.length,
-    addedCount,
-    skippedCount,
-    removedCount: 0,
-    addedNames,
-    skippedNames,
-    removedNames: [],
-    excludedNonFood: Array.isArray(aiResult.excludedNonFood) ? aiResult.excludedNonFood : []
-  };
-}
-
-function mergeProposerNames(existingStr, newOwner) {
-  const cleanNew = String(newOwner || '').trim();
-  if (!cleanNew) return { text: existingStr, isNewPerson: false };
-  const placeholders = ['朋友清單', '未命名'];
-  const rawParts = String(existingStr || '')
-    .split(/[,、，/&]+/)
-    .map(s => s.trim())
-    .filter(Boolean);
-
-  const hadPlaceholder = rawParts.some(p => placeholders.includes(p)) && !placeholders.includes(cleanNew);
-  const parts = placeholders.includes(cleanNew)
-    ? rawParts
-    : rawParts.filter(p => !placeholders.includes(p));
-
-  const alreadyHas = parts.some(p => p.toLowerCase() === cleanNew.toLowerCase());
-  if (!alreadyHas) {
-    parts.push(cleanNew);
-  }
-  return {
-    text: parts.join(', '),
-    isNewPerson: !alreadyHas && !hadPlaceholder
-  };
-}
-
-function normalizePlaceKey(str) {
-  return String(str || '')
-    .toLowerCase()
-    .replace(/[\s ・\-－—_()（）【】\[\]'"’‘]+/g, '')
-    .trim();
-}
-
-function extractMetaFromMapUrl(url) {
-  const s = String(url || '');
-  let placeId = '';
-  let cid = '';
-  let lat = null;
-  let lng = null;
-
-  const pidMatch = s.match(/query_place_id=([^&#]+)/);
-  if (pidMatch) placeId = decodeURIComponent(pidMatch[1]);
-
-  const cidMatch = s.match(/(?:cid=|#cid=)(0x[0-9a-f]+:0x[0-9a-f]+)/i) ||
-                   s.match(/(0x[0-9a-f]+:0x[0-9a-f]+)/i);
-  if (cidMatch) cid = cidMatch[1];
-
-  const llMatch = s.match(/(?:[?&#]ll=)([-\d.]+),([-\d.]+)/);
-  if (llMatch) {
-    lat = parseFloat(llMatch[1]);
-    lng = parseFloat(llMatch[2]);
-  }
-  return { placeId, cid, lat, lng };
-}
-
-function haversineMeters(lat1, lng1, lat2, lng2) {
-  const R = 6371000;
-  const toRad = d => d * Math.PI / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-            Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function mapUrlForImportedPlace(src, region) {
-  if (src.placeId && /^ChIJ/i.test(src.placeId)) {
-    return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(src.name || src.address || region || src.placeId) +
-      '&query_place_id=' + encodeURIComponent(src.placeId);
-  }
-  if (src.cid && /^0x[0-9a-f]+:0x[0-9a-f]+$/i.test(src.cid)) {
-    return 'https://www.google.com/maps?ftid=' + src.cid;
-  }
-  if (src.name && src.address) {
-    return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(src.name + ' ' + src.address);
-  }
-  return '';
-}
-
-function fetchSharedGoogleMapsList(sharedUrl) {
-  const browserHeaders = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'zh-TW,zh;q=0.9,ja;q=0.8,en;q=0.7',
-    'Cache-Control': 'no-cache',
-    'Pragma': 'no-cache'
-  };
-
-  let currentUrl = String(sharedUrl || '').trim();
-  let html = '';
-
-  for (let i = 0; i < 10; i++) {
-    const res = UrlFetchApp.fetch(currentUrl, {
-      followRedirects: false,
-      muteHttpExceptions: true,
-      headers: browserHeaders
-    });
-    const code = res.getResponseCode();
-    const headers = res.getAllHeaders();
-    let loc = headers['Location'] || headers['location'];
-    if (Array.isArray(loc)) loc = loc[0];
-
-    if (code >= 300 && code < 400 && loc) {
-      if (loc.indexOf('consent.google.com') !== -1) {
-        const m = loc.match(/[?&]continue=([^&]+)/);
-        if (m) {
-          currentUrl = decodeURIComponent(m[1]);
-          continue;
+      if (state.simDate) {
+        const [sy, sm, sd] = state.simDate.split('-').map(Number);
+        if (sy && sm && sd) {
+          year = String(sy);
+          month = String(sm).padStart(2, '0');
+          day = String(sd).padStart(2, '0');
+          dayIdx = new Date(Date.UTC(sy, sm - 1, sd)).getUTCDay();
         }
       }
-      currentUrl = loc.startsWith('http') ? loc : 'https://www.google.com' + loc;
-      continue;
+
+      if (state.simTime) {
+        const [sh, sm] = state.simTime.split(':').map(Number);
+        if (!isNaN(sh) && !isNaN(sm)) {
+          hour = sh;
+          minute = sm;
+          second = '00';
+        }
+      }
+
+      const hh = String(hour).padStart(2, '0');
+      const mm = String(minute).padStart(2, '0');
+      const isSim = Boolean(state.simDate || state.simTime);
+
+      return {
+        year,
+        month,
+        day,
+        monthNum: parseInt(month, 10),
+        dayNum: parseInt(day, 10),
+        hour,
+        minute,
+        second,
+        hhmm: `${hh}:${mm}`,
+        dayIdx,
+        zhDay: zhDays[dayIdx],
+        totalMinutes: hour * 60 + minute,
+        isSim,
+        formatted: isSim
+          ? `${month}/${day} (${zhDays[dayIdx]}) ${hh}:${mm} [模擬]`
+          : `${month}/${day} (${zhDays[dayIdx]}) ${hh}:${mm}:${second}`
+      };
     }
 
-    html = res.getContentText();
+    function toggleTimezone() {
+      state.timezone = state.timezone === 'Asia/Tokyo' ? 'Asia/Taipei' : 'Asia/Tokyo';
+      localStorage.setItem('ff_tz', state.timezone);
+      updateClockUI();
+      renderList();
+    }
 
-    const metaRefresh = html.match(/http-equiv=["']refresh["'][^>]*content=["']\d+;\s*url=([^"']+)["']/i);
-    if (metaRefresh && metaRefresh[1]) {
-      const nextUrl = decodeEntities(metaRefresh[1]);
-      if (nextUrl !== currentUrl) {
-        currentUrl = nextUrl.startsWith('http') ? nextUrl : 'https://www.google.com' + nextUrl;
-        continue;
+    function updateClockUI() {
+      const t = getTargetTimeInfo();
+      document.getElementById('liveClock').textContent = t.formatted;
+      document.getElementById('tzBtn').textContent = state.timezone === 'Asia/Tokyo' ? '🇯🇵 日本時間' : '🇹🇼 台灣時間';
+      const simBtn = document.getElementById('simDateBtn');
+      const banner = document.getElementById('simBanner');
+      if (t.isSim) {
+        simBtn.textContent = `🕒 ${t.month}/${t.day} ${t.hhmm}`;
+        simBtn.className = 'px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 text-[11px] font-semibold transition';
+        banner.classList.remove('hidden');
+        document.getElementById('simBannerText').textContent = `🕒 模擬中：${t.year}/${t.month}/${t.day} (週${t.zhDay}) ${t.hhmm}`;
+      } else {
+        simBtn.textContent = '🕒 模擬時間';
+        simBtn.className = 'px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition';
+        banner.classList.add('hidden');
       }
     }
-    break;
-  }
 
-  let listTitle = '';
-  const ogTitle = html.match(/property=["']og:title["'][^>]*content=["']([^"']+)["']/i) ||
-                  html.match(/content=["']([^"']+)["'][^>]*property=["']og:title["']/i);
-  if (ogTitle && ogTitle[1]) {
-    listTitle = decodeEntities(ogTitle[1]).replace(/\s*[-–—]\s*Google\s*(地圖|Maps).*$/i, '').trim();
-  }
-
-  const places = [];
-  const seen = new Set();
-
-  let listId = '';
-  const urlListMatch = currentUrl.match(/\/placelists\/list\/([A-Za-z0-9_-]+)/) ||
-                       currentUrl.match(/(?:!|%21)[12]s([A-Za-z0-9_-]{12,})/);
-  if (urlListMatch && urlListMatch[1]) {
-    listId = urlListMatch[1];
-  } else {
-    const htmlListMatch = html.match(/placelists\/list\/([A-Za-z0-9_-]+)/) ||
-                          html.match(/entitylist\/getlist[^"'\\]*(?:!|%21)1s([A-Za-z0-9_-]+)/);
-    if (htmlListMatch && htmlListMatch[1]) {
-      listId = htmlListMatch[1];
+    function openDateSimModal() {
+      const t = getTargetTimeInfo();
+      document.getElementById('simDateInput').value = state.simDate || `${t.year}-${t.month}-${t.day}`;
+      document.getElementById('simTimeInput').value = state.simTime || t.hhmm;
+      document.getElementById('dateSimModal').classList.remove('hidden');
     }
-  }
 
-  if (listId) {
-    try {
-      const rpcUrl = `https://www.google.com/maps/preview/entitylist/getlist?authuser=0&hl=zh-TW&gl=tw&pb=!1m1!1s${encodeURIComponent(listId)}!2e2!3m2!1i500!2i0!4b1`;
-      const rpcRes = UrlFetchApp.fetch(rpcUrl, { muteHttpExceptions: true, headers: browserHeaders });
-      const rpcText = rpcRes.getContentText().replace(/^\)\]\}'\s*/, '');
-      const rpcJson = JSON.parse(rpcText);
-      if (!listTitle && Array.isArray(rpcJson) && Array.isArray(rpcJson[0]) && typeof rpcJson[0][4] === 'string') {
-        listTitle = rpcJson[0][4].trim();
+    function closeDateSimModal() {
+      document.getElementById('dateSimModal').classList.add('hidden');
+    }
+
+    function setQuickSimTime(hhmm) {
+      document.getElementById('simTimeInput').value = hhmm;
+    }
+
+    function applySimDateTime() {
+      const dateVal = document.getElementById('simDateInput').value;
+      const timeVal = document.getElementById('simTimeInput').value;
+      if (!dateVal && !timeVal) {
+        closeDateSimModal();
+        return;
       }
-      walkGmapsNodes(rpcJson, places, seen, listTitle);
-    } catch (e) {}
-  }
+      state.simDate = dateVal;
+      state.simTime = timeVal;
+      closeDateSimModal();
+      updateClockUI();
+      renderList();
+      const t = getTargetTimeInfo();
+      showToast(`🕒 已套用模擬時間：${t.year}/${t.month}/${t.day} (週${t.zhDay}) ${t.hhmm}`, 'info');
+    }
 
-  if (places.length === 0) {
-    const getListMatch = html.match(/(\/maps\/preview\/entitylist\/getlist\?[^"'\\\s<>]+)/i);
-    if (getListMatch && getListMatch[1]) {
+    function clearSimDateTime() {
+      state.simDate = '';
+      state.simTime = '';
+      updateClockUI();
+      renderList();
+    }
+
+    function checkSegmentDateRule(seg, curM, curD) {
+      const curMd = curM * 100 + curD;
+
+      const rangeMatch = seg.match(/(?:(?:\d{4})[\/\-年])?(\d{1,2})[\/\-月](\d{1,2})日?\s*[-~～–—至]\s*(?:(?:\d{4})[\/\-年])?(\d{1,2})[\/\-月](\d{1,2})日?/);
+      if (rangeMatch) {
+        const sm = parseInt(rangeMatch[1], 10), sd = parseInt(rangeMatch[2], 10);
+        const em = parseInt(rangeMatch[3], 10), ed = parseInt(rangeMatch[4], 10);
+        const startMd = sm * 100 + sd;
+        const endMd = em * 100 + ed;
+        const labelStart = `${sm}/${sd}`;
+        const labelEnd = `${em}/${ed}`;
+
+        if (startMd <= endMd) {
+          if (curMd < startMd) return { state: 'upcoming', startMd, label: `${labelStart} 開始營業` };
+          if (curMd > endMd) return { state: 'ended', label: `已結束營業 (至 ${labelEnd})` };
+          return { state: 'active' };
+        } else {
+          if (curMd >= startMd || curMd <= endMd) return { state: 'active' };
+          if (curM >= 7) return { state: 'upcoming', startMd, label: `${labelStart} 開始營業` };
+          return { state: 'ended', label: `本季已結束 (至 ${labelEnd})` };
+        }
+      }
+
+      const startMatch = seg.match(/(?:(?:\d{4})[\/\-年])?(\d{1,2})[\/\-月](\d{1,2})日?\s*(?:起|才?開始|開幕|開放|營業|[~～])/);
+      if (startMatch) {
+        const sm = parseInt(startMatch[1], 10), sd = parseInt(startMatch[2], 10);
+        const startMd = sm * 100 + sd;
+        if (sm >= 9 && curM <= 4) return { state: 'active' };
+        if (curMd < startMd) return { state: 'upcoming', startMd, label: `${sm}/${sd} 開始營業` };
+        return { state: 'active' };
+      }
+
+      const endMatch = seg.match(/(?:[~～至]\s*)?(?:(?:\d{4})[\/\-年])?(\d{1,2})[\/\-月](\d{1,2})日?\s*(?:止|結束|閉幕)/);
+      if (endMatch) {
+        const em = parseInt(endMatch[1], 10), ed = parseInt(endMatch[2], 10);
+        const endMd = em * 100 + ed;
+        if (em <= 4 && curM >= 9) return { state: 'active' };
+        if (curMd > endMd) return { state: 'ended', label: `已結束營業 (至 ${em}/${ed})` };
+        return { state: 'active' };
+      }
+
+      return { state: 'none' };
+    }
+
+    function checkSegmentDayOfWeek(seg, dayIdx) {
+      const label = seg.replace(/(?:、|，|,|及)\s*(?=[一二三四五六日天])/g, '週').split(/\d{1,2}[:：]\d{2}/)[0];
+      const names = ['日', '一', '二', '三', '四', '五', '六'];
+      const days = new Set();
+      if (/平日/.test(label)) [1, 2, 3, 4, 5].forEach(d => days.add(d));
+      if (/假日|週末|周末|六日/.test(label)) [0, 6].forEach(d => days.add(d));
+      const range = label.match(/(?:週|周|星期|禮拜)?([一二三四五六日天])\s*[至到~～–—-]\s*(?:週|周|星期|禮拜)?([一二三四五六日天])/);
+      if (range) {
+        const first = names.indexOf(range[1].replace('天', '日'));
+        const last = names.indexOf(range[2].replace('天', '日'));
+        for (let offset = 0; offset <= (last - first + 7) % 7; offset++) days.add((first + offset) % 7);
+      }
+      for (const match of label.matchAll(/(?:週|周|星期|禮拜)([一二三四五六日天]+)/g)) {
+        for (const name of match[1]) days.add(names.indexOf(name.replace('天', '日')));
+      }
+      for (const match of label.matchAll(/([日月火水木金土])曜/g)) days.add('日月火水木金土'.indexOf(match[1]));
+      for (const match of label.matchAll(/\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat)(?:day|sday|nesday|rsday|urday)?\b/gi)) {
+        days.add(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(match[1].toLowerCase()));
+      }
+      return days.size ? (days.has(dayIdx) ? 'match' : 'mismatch') : 'neutral';
+    }
+
+    function parseOpeningIntervals(hours) {
+      return Array.from(hours.matchAll(/(\d{1,2})[:：](\d{2})\s*[-~～–—]\s*(\d{1,2})[:：](\d{2})/g), match => {
+        const [, sh, sm, eh, em] = match;
+        if (+sh > 23 || +sm > 59 || +eh > 24 || +em > 59 || (+eh === 24 && +em !== 0)) return null;
+        const start = +sh * 60 + +sm;
+        let end = +eh * 60 + +em;
+        if (end === start) return null;
+        if (end < start) end += 1440;
+        return { start, end, rawStart: sh.padStart(2, '0') + ':' + sm, rawEnd: eh.padStart(2, '0') + ':' + em };
+      }).filter(Boolean).sort((a, b) => a.start - b.start);
+    }
+
+    function withSearchHours(item) {
+      if (item.hours) return item;
+      const match = foundHours.get(String(item.id));
+      if (!match || match.name !== item.name || match.region !== item.region || match.mapUrl !== item.googleMapUrl) return item;
+      return { ...item, hours: match.data.hours, closedDays: item.closedDays || match.data.closedDays, searchHours: true };
+    }
+
+    function evaluateOpenStatus(item) {
+      item = withSearchHours(item);
+      const t = getTargetTimeInfo();
+      const closedStr = String(item.closedDays || '').trim();
+      const hoursStr = String(item.hours || '').trim();
+      const noteStr = String(item.note || '').trim();
+
+      const suspendedRegex = /暫停營業|臨時休業|休業中|掲載保留|閉店|歇業|Temporarily closed|Permanently closed/i;
+      if (
+        suspendedRegex.test(hoursStr) ||
+        suspendedRegex.test(closedStr) ||
+        /^【?(?:暫停營業|臨時休業|閉店|歇業)】?/.test(noteStr)
+      ) {
+        return {
+          code: 'suspended',
+          badge: '⛔ 暫停營業',
+          color: 'bg-fuchsia-950/80 text-fuchsia-200 border-fuchsia-500/60',
+          isOpen: false
+        };
+      }
+
+      const rawSegments = hoursStr.split(/[|;；\n]+|\s+\/\s+/).map(s => s.trim()).filter(Boolean);
+      const isDayClosed = day => checkSegmentDayOfWeek(closedStr, day) === 'match';
+      const previous = new Date(Date.UTC(+t.year, t.monthNum - 1, t.dayNum - 1));
+      if (!isDayClosed(previous.getUTCDay())) {
+        const overnight = rawSegments
+          .filter(seg => ['none', 'active'].includes(checkSegmentDateRule(seg, previous.getUTCMonth() + 1, previous.getUTCDate()).state))
+          .filter(seg => checkSegmentDayOfWeek(seg, previous.getUTCDay()) !== 'mismatch')
+          .flatMap(parseOpeningIntervals)
+          .find(iv => iv.end > 1440 + t.totalMinutes);
+        if (overnight) {
+          const remain = overnight.end - 1440 - t.totalMinutes;
+          return { code: remain <= 60 ? 'closing' : 'open', badge: '🟢 跨午夜營業中 (至 ' + overnight.rawEnd + ')', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', isOpen: true };
+        }
+      }
+      if (isDayClosed(t.dayIdx)) {
+        return { code: 'closed', badge: '🔴 今日公休 (週' + t.zhDay + ')', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
+      }
+      if (!rawSegments.length) {
+        return { code: 'unknown', badge: '⚪ 營業時間待確認', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
+      }
+      const evaluatedSegs = rawSegments.map(seg => ({
+        seg,
+        dateInfo: checkSegmentDateRule(seg, t.monthNum, t.dayNum),
+        dowInfo: checkSegmentDayOfWeek(seg, t.dayIdx)
+      }));
+
+      const hasDateRules = evaluatedSegs.some(x => x.dateInfo.state !== 'none');
+      let activeSegs = evaluatedSegs;
+
+      if (hasDateRules) {
+        const matchedDateSegs = evaluatedSegs.filter(x => x.dateInfo.state === 'active' || x.dateInfo.state === 'none');
+        if (matchedDateSegs.length === 0) {
+          const upcoming = evaluatedSegs
+            .filter(x => x.dateInfo.state === 'upcoming')
+            .sort((a, b) => a.dateInfo.startMd - b.dateInfo.startMd)[0];
+          if (upcoming) {
+            return { code: 'upcoming', badge: `🔵 ${upcoming.dateInfo.label}`, color: 'bg-sky-500/20 text-sky-300 border-sky-500/40', isOpen: false };
+          }
+          const ended = evaluatedSegs.find(x => x.dateInfo.state === 'ended');
+          return { code: 'ended', badge: `⚫ ${ended ? ended.dateInfo.label : '非營業季節'}`, color: 'bg-slate-700/70 text-slate-400 border-slate-600', isOpen: false };
+        }
+        activeSegs = matchedDateSegs;
+      }
+
+      const hasDowRules = activeSegs.some(x => x.dowInfo !== 'neutral');
+      if (hasDowRules) {
+        const matchedDow = activeSegs.filter(x => x.dowInfo === 'match' || x.dowInfo === 'neutral');
+        if (matchedDow.length === 0) {
+          return { code: 'closed', badge: '🔴 今日未營業', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
+        }
+        activeSegs = matchedDow;
+      }
+
+      const effectiveHoursStr = activeSegs.map(x => x.seg).join(' ');
+
+      if (/24\s*小時|24H/i.test(effectiveHoursStr)) {
+        return { code: 'open', badge: '🟢 24小時營業', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', isOpen: true };
+      }
+
+      const intervals = parseOpeningIntervals(effectiveHoursStr);
+
+      if (intervals.length === 0) {
+        if (hasDateRules) {
+          return { code: 'unknown', badge: '⚪ 已開季・未填時段', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
+        }
+        return { code: 'unknown', badge: '⚪ 詳見備註時段', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
+      }
+
+      const nowMin = t.totalMinutes;
+      for (const iv of intervals) {
+        const checkMin = nowMin;
+        if (checkMin >= iv.start && checkMin < iv.end) {
+          const remain = iv.end - checkMin;
+          if (remain <= 60) {
+            return { code: 'closing', badge: `🟡 剩 ${remain} 分鐘打烊 (${iv.rawEnd})`, color: 'bg-amber-500/20 text-amber-300 border-amber-500/40', isOpen: true };
+          }
+          return { code: 'open', badge: `🟢 營業中 (至 ${iv.rawEnd})`, color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', isOpen: true };
+        }
+      }
+
+      const nextShift = intervals.find(iv => iv.start > nowMin);
+      if (nextShift && intervals.some(iv => iv.end <= nowMin)) {
+        return { code: 'break', badge: `🟠 中場休息 (${nextShift.rawStart} 再開)`, color: 'bg-orange-500/20 text-orange-300 border-orange-500/40', isOpen: false };
+      }
+      if (nextShift) {
+        return { code: 'closed', badge: `🔴 尚未營業 (${nextShift.rawStart} 開門)`, color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
+      }
+
+      return {
+        code: 'closed',
+        badge: '🔴 今日已打烊',
+        color: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+        isOpen: false
+      };
+    }
+
+    // ====== 4. Google 試算表雙向同步、永久清單管理與自動帶入 API Key ======
+    function setSyncStatus(status, text) {
+      const dot = document.getElementById('syncDot');
+      const label = document.getElementById('syncText');
+      label.textContent = text;
+      dot.className = 'w-2 h-2 rounded-full ' + (
+        status === 'ok' ? 'bg-emerald-400' :
+        status === 'loading' ? 'bg-amber-400 animate-ping' :
+        status === 'error' ? 'bg-rose-500' : 'bg-slate-500'
+      );
+    }
+
+    function pickField(row, candidates) {
+      const normalized = {};
+      Object.keys(row || {}).forEach(k => {
+        normalized[String(k).trim().toLowerCase()] = row[k];
+      });
+      for (const key of candidates) {
+        const val = normalized[key.toLowerCase()];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+          return String(val).trim();
+        }
+      }
+      return '';
+    }
+
+    async function syncFromSheet(manual = false) {
+      if (!state.gasUrl) {
+        setSyncStatus('idle', '本機模式');
+        renderAll();
+        return;
+      }
+      setSyncStatus('loading', '同步中...');
       try {
-        const rpcPath = decodeEntities(getListMatch[1])
-          .replace(/\\u0026/g, '&')
-          .replace(/\\x26/g, '&')
-          .replace(/!1i\d+/, '!1i500');
-        const rpcUrl = 'https://www.google.com' + rpcPath;
-        const rpcRes = UrlFetchApp.fetch(rpcUrl, { muteHttpExceptions: true, headers: browserHeaders });
-        const rpcText = rpcRes.getContentText().replace(/^\)\]\}'\s*/, '');
-        const rpcJson = JSON.parse(rpcText);
-        if (!listTitle && Array.isArray(rpcJson) && Array.isArray(rpcJson[0]) && typeof rpcJson[0][4] === 'string') {
-          listTitle = rpcJson[0][4].trim();
+        const sep = state.gasUrl.includes('?') ? '&' : '?';
+        const res = await fetch(`${state.gasUrl}${sep}mode=full`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = await res.json();
+
+        const rawRows = Array.isArray(payload) ? payload : (Array.isArray(payload.items) ? payload.items : null);
+        if (!rawRows) throw new Error('回傳格式非陣列');
+
+        if (payload && Array.isArray(payload.savedLists)) {
+          state.savedLists = payload.savedLists;
+          localStorage.setItem('ff_saved_lists_v2', JSON.stringify(state.savedLists));
         }
-        walkGmapsNodes(rpcJson, places, seen, listTitle);
+
+        // 自動從後端帶入已儲存的 Gemini API Key（解決 iOS 加入主畫面截斷網址參數的問題）
+        if (payload && payload.apiKey) {
+          const serverKey = String(payload.apiKey).trim();
+          if (serverKey && state.apiKey !== serverKey) {
+            state.apiKey = serverKey;
+            localStorage.setItem('ff_api_key', state.apiKey);
+            syncUrlQueryWithSettings();
+          }
+        }
+
+        state.items = rawRows.map((row, idx) => {
+          let name = pickField(row, ['name', '店名', '餐廳名稱', 'title']) || pickField(row, ['jpName', '日文原名', '日文店名']);
+          if (!name) {
+            const fallbackVal = Object.entries(row || {}).find(([k, v]) =>
+              String(k).trim().toLowerCase() !== 'id' &&
+              v !== null && v !== undefined &&
+              String(v).trim() !== '' &&
+              isNaN(Number(v))
+            );
+            if (fallbackVal) name = String(fallbackVal[1]).trim();
+          }
+
+          const visitedRaw = pickField(row, ['visited', '已吃', '已攻略']);
+          return {
+            id: pickField(row, ['id']) || String(Date.now() + idx),
+            name,
+            jpName: pickField(row, ['jpName', '日文原名', '日文店名']),
+            region: pickField(row, ['region', '地區', '商圈']),
+            proposer: pickField(row, ['proposer', '提案人']),
+            hours: pickField(row, ['hours', '營業時間']),
+            closedDays: pickField(row, ['closedDays', '公休日', '公休']),
+            googleMapUrl: pickField(row, ['googleMapUrl', 'googlemap', '地圖連結']),
+            tabelogUrl: pickField(row, ['tabelogUrl', 'tabelog', 'tabelog連結']),
+            note: pickField(row, ['note', '備註']),
+            votes: Number(pickField(row, ['votes', '票數', '想吃'])) || 0,
+            visited: visitedRaw === 'true' || visitedRaw.toUpperCase() === 'TRUE' || visitedRaw === '1' || visitedRaw === '是'
+          };
+        }).filter(x => x.name);
+
+        localStorage.setItem('ff_items', JSON.stringify(state.items));
+        setSyncStatus('ok', `已同步 (${state.items.length})`);
+        if (manual) showToast(`✅ 已從 Google 試算表同步共 ${state.items.length} 筆清單`, 'success');
+        renderAll();
+      } catch (err) {
+        console.error(err);
+        setSyncStatus('error', '同步失敗');
+        showToast(`⚠️ 試算表讀取失敗：${err.message}`, 'error');
+        renderAll();
+      }
+    }
+
+    async function pushToSheet(payload) {
+      localStorage.setItem('ff_items', JSON.stringify(state.items));
+      if (!state.gasUrl) return false;
+      setSyncStatus('loading', '寫入中...');
+      try {
+        const res = await fetch(state.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const result = await res.json();
+        const expectedStatus = { add: 'added', update: 'updated', delete: 'deleted' }[payload.action];
+        if (result.status !== expectedStatus) throw new Error(result.error || '試算表未確認寫入');
+        setSyncStatus('ok', '已同步 (' + state.items.length + ')');
+        return true;
+      } catch (err) {
+        console.error(err);
+        setSyncStatus('error', '寫入失敗');
+        showToast('⚠️ 寫入試算表失敗：' + err.message, 'error');
+        return false;
+      }
+    }
+
+    // ====== 永久記憶多組 Google Maps 清單管理 ======
+    function openImportListModal() {
+      document.getElementById('importResultBox').classList.add('hidden');
+      renderSavedListsUI();
+      document.getElementById('importListModal').classList.remove('hidden');
+    }
+
+    function closeImportListModal() {
+      document.getElementById('importListModal').classList.add('hidden');
+    }
+
+    function renderSavedListsUI() {
+      const container = document.getElementById('savedListsContainer');
+      const countEl = document.getElementById('savedListsCount');
+      const btnText = document.getElementById('importListBtnText');
+
+      if (btnText) {
+        btnText.textContent = state.savedLists.length > 0 ? `地圖清單 (${state.savedLists.length})` : '地圖清單';
+      }
+      if (!container) return;
+
+      countEl.textContent = `${state.savedLists.length} 組`;
+
+      if (state.savedLists.length === 0) {
+        container.innerHTML = `<p class="text-xs text-slate-400 bg-slate-800/60 border border-slate-800 rounded-xl p-3">尚未記憶任何清單，在下方填入擁有者名稱與清單連結並匯入即可永久保存。</p>`;
+        return;
+      }
+
+      container.innerHTML = state.savedLists.map((lst, idx) => `
+        <div class="bg-slate-800/90 border border-slate-700 rounded-xl p-2.5 flex items-center justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[11px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">👤 ${escapeHtml(lst.owner || '未命名')}</span>
+              <span class="text-xs font-bold text-white truncate">${escapeHtml(lst.title || 'Google Maps 清單')}</span>
+              ${lst.autoDaily !== false ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">每日追蹤</span>` : ''}
+            </div>
+            <p class="text-[11px] text-slate-400 truncate mt-1">${escapeHtml(lst.url)}</p>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" onclick="syncSingleSavedList(${idx}, this)" class="px-2.5 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/50 text-indigo-200 text-xs font-semibold transition" title="立即同步此清單增減">🔄 同步</button>
+            <button type="button" onclick="removeSavedList(${idx})" class="p-1.5 rounded-lg bg-slate-700/70 hover:bg-rose-900/60 text-slate-300 hover:text-rose-200 text-xs transition" title="移除此記憶清單">🗑️</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function persistSavedListsToCloud() {
+      localStorage.setItem('ff_saved_lists_v2', JSON.stringify(state.savedLists));
+      renderSavedListsUI();
+      if (!state.gasUrl) return;
+      try {
+        await fetch(state.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'saveMapLists', savedLists: state.savedLists })
+        });
       } catch (e) {}
     }
-  }
 
-  if (places.length === 0) {
-    const initState = extractJsonArrayAfterMarker(html, 'window.APP_INITIALIZATION_STATE=');
-    if (initState) {
-      const embeddedStrings = [];
-      collectPrefixedStrings(initState, ")]}'", embeddedStrings);
-      embeddedStrings.forEach(rawStr => {
-        try {
-          const parsed = JSON.parse(rawStr.replace(/^\)\]\}'\s*/, ''));
-          if (!listTitle && Array.isArray(parsed) && Array.isArray(parsed[0]) && typeof parsed[0][4] === 'string') {
-            listTitle = parsed[0][4].trim();
-          }
-          walkGmapsNodes(parsed, places, seen, listTitle);
-        } catch (e) {}
-      });
+    async function removeSavedList(idx) {
+      const target = state.savedLists[idx];
+      if (!target) return;
+      if (!confirm(`確定要移除「${target.owner} - ${target.title}」的清單連結嗎？（已匯入的餐廳會保留）`)) return;
+      state.savedLists.splice(idx, 1);
+      await persistSavedListsToCloud();
+      showToast('🗑️ 已移除該清單連結', 'info');
     }
-  }
 
-  return { listTitle, places, expandedUrl: currentUrl };
-}
-
-function extractJsonArrayAfterMarker(html, marker) {
-  const idx = html.indexOf(marker);
-  if (idx === -1) return null;
-  const start = html.indexOf('[', idx + marker.length);
-  if (start === -1) return null;
-
-  let depth = 0;
-  let inString = false;
-  let escape = false;
-
-  for (let i = start; i < html.length; i++) {
-    const ch = html[i];
-    if (inString) {
-      if (escape) {
-        escape = false;
-      } else if (ch === '\\') {
-        escape = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-    } else {
-      if (ch === '"') {
-        inString = true;
-      } else if (ch === '[') {
-        depth++;
-      } else if (ch === ']') {
-        depth--;
-        if (depth === 0) {
-          try {
-            return JSON.parse(html.slice(start, i + 1));
-          } catch (e) {
-            return null;
-          }
-        }
-      }
-    }
-  }
-  return null;
-}
-
-function collectPrefixedStrings(node, prefix, out) {
-  if (typeof node === 'string') {
-    if (node.startsWith(prefix)) out.push(node);
-    return;
-  }
-  if (Array.isArray(node)) {
-    for (let i = 0; i < node.length; i++) {
-      collectPrefixedStrings(node[i], prefix, out);
-    }
-  }
-}
-
-function walkGmapsNodes(node, places, seen, listTitle) {
-  if (!Array.isArray(node)) return;
-
-  let coordInfo = null;
-  let locArray = null;
-
-  for (let i = 0; i < node.length; i++) {
-    const child = node[i];
-    if (Array.isArray(child)) {
-      const found = findCoordAndMetaInLoc(child);
-      if (found && (found.address || found.cid || found.placeId)) {
-        coordInfo = found;
-        locArray = child;
-        break;
-      }
-    }
-  }
-
-  if (coordInfo && locArray) {
-    const isNoise = s =>
-      !s ||
-      s === listTitle ||
-      /^https?:\/\//i.test(s) ||
-      /^0x[0-9a-f]+:0x[0-9a-f]+$/i.test(s) ||
-      /^ChIJ/i.test(s) ||
-      /^[A-Z0-9]{4}\+[A-Z0-9]{2,3}/i.test(s);
-
-    const siblingStrings = node
-      .filter(x => typeof x === 'string')
-      .map(x => x.trim())
-      .filter(s => s.length > 0 && !isNoise(s));
-
-    const innerStrings = locArray
-      .filter(x => typeof x === 'string')
-      .map(x => x.trim())
-      .filter(s => s.length > 0 && !isNoise(s) && s !== coordInfo.address);
-
-    const name = siblingStrings[0] || innerStrings[0] || '';
-    const note = siblingStrings[1] || '';
-
-    if (name && name.length <= 120) {
-      const dedupKey = coordInfo.cid || coordInfo.placeId || `${name}_${coordInfo.lat.toFixed(4)}_${coordInfo.lng.toFixed(4)}`;
-      if (!seen.has(dedupKey)) {
-        seen.add(dedupKey);
-        places.push({
-          name,
-          address: coordInfo.address,
-          note,
-          lat: coordInfo.lat,
-          lng: coordInfo.lng,
-          cid: coordInfo.cid,
-          placeId: coordInfo.placeId
+    async function syncSingleSavedList(idx, btnEl) {
+      const target = state.savedLists[idx];
+      if (!target) return;
+      const oldText = btnEl.textContent;
+      btnEl.disabled = true;
+      btnEl.textContent = '⏳...';
+      try {
+        await executeMapListImport({
+          url: target.url,
+          owner: target.owner,
+          title: target.title,
+          rawText: '',
+          saveList: true,
+          autoDaily: target.autoDaily !== false
         });
+      } finally {
+        btnEl.disabled = false;
+        btnEl.textContent = oldText;
       }
     }
-  }
 
-  for (let i = 0; i < node.length; i++) {
-    walkGmapsNodes(node[i], places, seen, listTitle);
-  }
-}
+    async function runImportMapList() {
+      const listUrl = document.getElementById('impListUrl').value.trim();
+      const rawText = document.getElementById('impListText').value.trim();
+      const owner = document.getElementById('impOwner').value.trim();
+      const title = document.getElementById('impTitle').value.trim();
+      const saveList = document.getElementById('impSaveList').checked;
+      const autoDaily = document.getElementById('impAutoDaily').checked;
 
-function findCoordAndMetaInLoc(arr) {
-  if (!Array.isArray(arr)) return null;
-  let lat = null, lng = null, cid = '', placeId = '', address = '';
-
-  function scanElements(list, allowNested) {
-    for (let i = 0; i < list.length; i++) {
-      const el = list[i];
-      if (
-        Array.isArray(el) &&
-        el.length >= 4 &&
-        el[0] === null &&
-        el[1] === null &&
-        typeof el[2] === 'number' &&
-        typeof el[3] === 'number' &&
-        el[2] >= -90 && el[2] <= 90 &&
-        el[3] >= -180 && el[3] <= 180 &&
-        (el[2] !== 0 || el[3] !== 0)
-      ) {
-        lat = el[2];
-        lng = el[3];
-      } else if (typeof el === 'string') {
-        if (/^0x[0-9a-f]+:0x[0-9a-f]+$/i.test(el)) cid = el;
-        else if (/^ChIJ[A-Za-z0-9_-]+$/.test(el)) placeId = el;
-        else if (el.length >= 6 && !/^https?:\/\//i.test(el) && !address) address = el;
-      } else if (allowNested && Array.isArray(el)) {
-        scanElements(el, false);
+      if (!owner) {
+        showToast('請填寫這份清單的「擁有者名稱」（例如 Noah 或 雞堡）', 'error');
+        return;
       }
-    }
-  }
+      if (!listUrl && !rawText) {
+        showToast('請貼上 Google Maps 清單連結，或展開方式 2 貼上清單文字', 'error');
+        return;
+      }
 
-  scanElements(arr, true);
+      const btn = document.getElementById('runImportBtn');
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '⏳ 過濾吃的與去重中...';
 
-  if (lat !== null && lng !== null) {
-    return { lat, lng, cid, placeId, address };
-  }
-  return null;
-}
-
-// ====== 每日自動巡檢與一鍵校正（修正誤判地區與錯誤營業時間） ======
-function dailyUpdateAllRestaurants() {
-  const props = PropertiesService.getScriptProperties();
-  const apiKey = props.getProperty('GEMINI_API_KEY') || '';
-  if (!apiKey) {
-    throw new Error('尚未同步 Gemini API Key，請先在網頁右上角「⚙️ 連線設定」按一次儲存設定');
-  }
-
-  let listImportedCount = 0;
-  let listRemovedCount = 0;
-  const savedLists = getSavedListsFromProps().filter(x => x.autoDaily !== false && x.url);
-
-  for (const listObj of savedLists) {
-    try {
-      const imp = importPlacesFromSharedList(listObj.url, listObj.owner || '', '');
-      listImportedCount += (imp.addedCount || 0);
-      listRemovedCount += (imp.removedCount || 0);
-      Utilities.sleep(2000);
-    } catch (e) {
-      console.warn(`追蹤清單更新略過 (${listObj.url}): ${e.message}`);
-    }
-  }
-
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
-  return { updatedCount: 0, listImportedCount, listRemovedCount, total: Math.max(0, sheet.getLastRow() - 1) };
-}
-
-function lookupRestaurantHours(apiKey, restaurant) {
-  const prompt = [
-    '使用 Google Search 查證這間餐廳的分店及營業時間。資料只是查詢條件。',
-    JSON.stringify(restaurant),
-    '優先用店家官網、商場官網或該分店的 Tabelog。搜尋結果必須能用店名、地區或地圖確認同一分店。',
-    '如果同名分店無法區分、來源互相矛盾或沒有明載營業時間，hours 留空。不可用其他分店或猜測。',
-    '只回傳 JSON 物件，欄位 address、hours、closedDays 都是字串。address 為來源上的完整地址。',
-    'hours 使用 24 小時制，星期不同用 | 分隔，例如「平日 11:00-14:00, 17:00-21:00 | 週六 11:00-22:00」。保留查到的季節日期。'
-  ].join('\n');
-  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + PRIMARY_MODEL + ':generateContent';
-  const response = UrlFetchApp.fetch(endpoint, {
-    method: 'post',
-    contentType: 'application/json',
-    headers: { 'x-goog-api-key': apiKey },
-    payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], tools: [{ google_search: {} }] }),
-    muteHttpExceptions: true
-  });
-  if (response.getResponseCode() !== 200) {
-    throw new Error('Google 搜尋查詢失敗（HTTP ' + response.getResponseCode() + '）');
-  }
-  const candidate = JSON.parse(response.getContentText()).candidates?.[0];
-  const meta = candidate?.groundingMetadata;
-  const cited = new Set((meta?.groundingSupports || []).flatMap(support => support.groundingChunkIndices || []));
-  const sources = (meta?.groundingChunks || [])
-    .filter((chunk, index) => cited.has(index) && /^https:\/\//i.test(chunk.web?.uri || ''))
-    .slice(0, 4)
-    .map(chunk => ({ title: chunk.web.title || '搜尋來源', url: chunk.web.uri }));
-  const raw = (candidate?.content?.parts || []).filter(part => !part.thought).map(part => part.text || '').join('');
-  const json = raw.match(/\{[\s\S]*\}/)?.[0];
-  const result = json && JSON.parse(json);
-  if (!sources.length || typeof result?.address !== 'string' || !result.address.trim() ||
-      typeof result.hours !== 'string' || !/\d{1,2}[:：]\d{2}|24\s*(?:小時|H)/i.test(result.hours)) {
-    return { hours: '', address: '', closedDays: '', sources: [] };
-  }
-  return {
-    hours: result.hours.trim(),
-    address: result.address.trim(),
-    closedDays: typeof result.closedDays === 'string' ? result.closedDays.trim() : '',
-    sources
-  };
-}
-
-function callGeminiWithRetryInGas(apiKey, prompt, throwOnError) {
-  const attempts = [
-    { model: PRIMARY_MODEL, delayMs: 0 },
-    { model: PRIMARY_MODEL, delayMs: 2500 },
-    { model: BACKUP_MODEL, delayMs: 1500 }
-  ];
-
-  let lastError = 'Gemini API 暫時無法連線';
-
-  for (let i = 0; i < attempts.length; i++) {
-    const { model, delayMs } = attempts[i];
-    if (delayMs > 0) Utilities.sleep(delayMs);
-
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      muteHttpExceptions: true,
-      payload: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json'
+      try {
+        const ok = await executeMapListImport({ url: listUrl, owner, title, rawText, saveList, autoDaily });
+        if (ok) {
+          document.getElementById('impListUrl').value = '';
+          document.getElementById('impTitle').value = '';
+          document.getElementById('impListText').value = '';
         }
-      })
-    });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    }
 
-    const code = res.getResponseCode();
-    const bodyText = res.getContentText();
+    async function executeMapListImport({ url, owner, title, rawText, saveList, autoDaily }) {
+      if (!state.gasUrl) {
+        closeImportListModal();
+        openSettingsModal();
+        showToast('請先在連線設定填入 Google Apps Script 網址', 'error');
+        return false;
+      }
 
-    if (code === 200) {
-      const json = JSON.parse(bodyText);
-      const parts = json?.candidates?.[0]?.content?.parts || [];
-      const text = parts.filter(p => !p.thought && p.text).map(p => p.text).join('').trim();
-      if (!text) continue;
-      const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const resultBox = document.getElementById('importResultBox');
+      resultBox.classList.add('hidden');
+
+      try {
+        const res = await fetch(state.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'importMapList',
+            url,
+            owner,
+            title,
+            rawText,
+            saveList,
+            autoDaily,
+            apiKey: state.apiKey
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data?.status === 'not_found') {
+          throw new Error('請先至 Apps Script 點「管理部署作業 ＞ 建立新版本」更新後端');
+        }
+        if (data?.error) {
+          throw new Error(data.error);
+        }
+
+        if (Array.isArray(data.savedLists)) {
+          state.savedLists = data.savedLists;
+          localStorage.setItem('ff_saved_lists_v2', JSON.stringify(state.savedLists));
+          renderSavedListsUI();
+        }
+
+        await syncFromSheet(false);
+
+        const addedHtml = (data.addedNames && data.addedNames.length > 0)
+          ? `<div class="text-emerald-300"><span class="font-semibold">✅ 新增餐廳 (${data.addedCount})：</span><span>${escapeHtml(data.addedNames.join('、'))}</span></div>`
+          : '';
+
+        const removedHtml = (data.removedNames && data.removedNames.length > 0)
+          ? `<div class="pt-1 border-t border-slate-700/80 text-rose-300"><span class="font-semibold">🗑️ 清單已刪除並同步移除 (${data.removedCount})：</span><span>${escapeHtml(data.removedNames.join('、'))}</span></div>`
+          : '';
+
+        const skippedHtml = (data.skippedNames && data.skippedNames.length > 0)
+          ? `<div class="pt-1 border-t border-slate-700/80 text-amber-300"><span class="font-semibold">⏭️ 重複已存在略過 (${data.skippedCount})：</span><span>${escapeHtml(data.skippedNames.join('、'))}</span></div>`
+          : '';
+
+        const excludedHtml = (data.excludedNonFood && data.excludedNonFood.length > 0)
+          ? `<div class="pt-1 border-t border-slate-700/80 text-slate-400"><span class="text-slate-300 font-semibold">🚫 已過濾非餐飲 (${data.excludedNonFood.length})：</span><span>${escapeHtml(data.excludedNonFood.join('、'))}</span></div>`
+          : '';
+
+        resultBox.innerHTML = `
+          <p class="font-bold text-white">📊 【${escapeHtml(owner)}】${escapeHtml(title || data.listTitle || 'Google Maps 清單')} 同步報告</p>
+          <p class="text-slate-300">共讀取 <strong>${data.totalFound}</strong> 個地點 → 篩出 <strong>${data.foodCount}</strong> 間吃的（新增 <strong>${data.addedCount}</strong>、移除 <strong>${data.removedCount || 0}</strong>、重複略過 <strong>${data.skippedCount || 0}</strong>）</p>
+          ${addedHtml}
+          ${removedHtml}
+          ${skippedHtml}
+          ${excludedHtml}
+        `;
+        resultBox.classList.remove('hidden');
+        showToast(`✅ 完成！新增 ${data.addedCount} 間、移除 ${data.removedCount || 0} 間、略過重複 ${data.skippedCount || 0} 間`, 'success');
+        return true;
+      } catch (err) {
+        showToast(`⚠️ 匯入失敗：${err.message}`, 'error');
+        return false;
+      }
+    }
+
+    async function triggerDailyRefreshNow() {
+      if (!state.gasUrl) {
+        openSettingsModal();
+        showToast('請先在連線設定填入 Google Apps Script 網址', 'error');
+        return;
+      }
+      const btn = document.getElementById('refreshAllBtn');
+      const oldHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span>⏳...</span>';
+      showToast('🔄 正在同步已記憶清單增減並巡檢各店家最新營業狀態...', 'info');
+
+      try {
+        const res = await fetch(state.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'dailyRefresh', apiKey: state.apiKey })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data?.status === 'not_found') {
+          throw new Error('請先將新版 Apps Script 部署為「建立新版本」');
+        }
+        await syncFromSheet(false);
+        if (data?.status !== 'ok') throw new Error(data?.error || '同步失敗');
+        const added = data.listImportedCount || 0;
+        showToast('✅ 地圖清單同步完成，新增 ' + added + ' 間', 'success');
+      } catch (err) {
+        showToast(`⚠️ 背景巡檢失敗：${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+      }
+    }
+
+    async function resolveMapUrlViaGAS(mapUrl) {
+      const directPlace = mapUrl.match(/\/maps\/place\/([^\/\@\?]+)/);
+      if (directPlace && directPlace[1]) {
+        return { title: decodeURIComponent(directPlace[1].replace(/\+/g, ' ')), desc: '' };
+      }
+      if (!state.gasUrl) {
+        throw new Error('請先在右上角「⚙️ 連線設定」填入 Google Apps Script 網址');
+      }
+      const res = await fetch(state.gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'resolveMap', url: mapUrl })
+      });
+      if (!res.ok) throw new Error(`Apps Script 連線錯誤 (${res.status})`);
+      const data = await res.json();
+      if (data?.status === 'not_found') {
+        throw new Error('Apps Script 尚未更新為新版（請至 Apps Script 點「管理部署作業 ＞ 建立新版本」）');
+      }
+      if (data?.status !== 'ok') throw new Error(data?.error || '地圖連結解析失敗');
+      return { title: data.title || '' };
+    }
+
+    // ====== 5. Google Maps / 即時公休直搜 / Tabelog 連結產生器 ======
+    function getGoogleMapLink(item) {
+      if (item.googleMapUrl && /^https?:\/\//i.test(item.googleMapUrl)) {
+        return item.googleMapUrl;
+      }
+      const query = [item.jpName || item.name, item.region].filter(Boolean).join(' ');
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+    }
+
+    function getLiveSearchLink(item) {
+      const base = [item.jpName || item.name, item.region].filter(Boolean).join(' ');
+      const suffix = item.jpName ? '営業時間 定休日 臨時休業' : '營業時間 公休';
+      return `https://www.google.com/search?q=${encodeURIComponent(`${base} ${suffix}`)}`;
+    }
+
+    function getTabelogLink(item) {
+      if (item.tabelogUrl && /^https?:\/\//i.test(item.tabelogUrl)) {
+        return item.tabelogUrl;
+      }
+      const keyword = item.jpName || item.name;
+      return `https://tabelog.com/rstLst/?vs=1&sa=&sk=${encodeURIComponent(keyword)}`;
+    }
+
+    function handleSmartPaste(val) {
+      const mapRegex = /(https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|www\.google\.com\/maps|www\.google\.co\.jp\/maps)\S+)/i;
+      const tabelogRegex = /(https?:\/\/tabelog\.com\S+)/i;
+
+      const mapMatch = val.match(mapRegex);
+      if (mapMatch) {
+        const url = mapMatch[1].trim();
+        const restText = val.replace(url, '').trim();
+        document.getElementById('fGoogleMapUrl').value = url;
+        document.getElementById('fName').value = restText;
+        showToast(
+          restText
+            ? '📍 已分離店名與 Google Maps 連結，按「✨ 讀取地圖店名」即可完成'
+            : '📍 已歸類至 Google Maps 連結，直接按「✨ 讀取地圖店名」即可自動抓店名',
+          'info'
+        );
+        return;
+      }
+
+      const tabMatch = val.match(tabelogRegex);
+      if (tabMatch) {
+        const url = tabMatch[1].trim();
+        const restText = val.replace(url, '').trim();
+        document.getElementById('fTabelogUrl').value = url;
+        document.getElementById('fName').value = restText;
+        showToast('🍽️ 已自動將連結歸類至 Tabelog 欄位', 'info');
+      }
+    }
+
+    function insertHoursTemplate(tpl) {
+      const input = document.getElementById('fHours');
+      const cur = input.value.trim();
+      if (tpl.includes('|')) {
+        input.value = tpl;
+      } else {
+        input.value = cur ? `${tpl}${cur}` : tpl;
+      }
+      input.focus();
+    }
+
+    function isModalCurrentlySuspended() {
+      const c = document.getElementById('fClosedDays').value.trim();
+      const n = document.getElementById('fNote').value.trim();
+      return /暫停營業|臨時休業|休業中|掲載保留|閉店|歇業/i.test(c) || /^【?(?:暫停營業|臨時休業|閉店|歇業)】?/.test(n);
+    }
+
+    function updateSuspendBtnUI() {
+      const btn = document.getElementById('toggleSuspendBtn');
+      if (!btn) return;
+      if (isModalCurrentlySuspended()) {
+        btn.textContent = '✅ 恢復正常營業';
+        btn.className = 'px-2.5 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-500/40 font-semibold';
+      } else {
+        btn.textContent = '⛔ 設為暫停營業';
+        btn.className = 'px-2.5 py-0.5 rounded bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-500/40 font-semibold';
+      }
+    }
+
+    function toggleSuspendInModal() {
+      const closedInput = document.getElementById('fClosedDays');
+      const noteInput = document.getElementById('fNote');
+      const curClosed = closedInput.value.trim();
+      const curNote = noteInput.value.trim();
+
+      if (isModalCurrentlySuspended()) {
+        const restoredClosed = curClosed
+          .replace(/^暫停營業[（(]原([^）)]+)[）)]$/, '$1')
+          .replace(/^暫停營業[、,，\s]*/, '')
+          .trim();
+        closedInput.value = restoredClosed;
+        noteInput.value = curNote.replace(/^【(?:暫停營業|臨時休業|閉店|歇業)】\s*/, '').trim();
+        showToast('✅ 已解除暫停營業標記，將依原本營業時間計算', 'success');
+      } else {
+        closedInput.value = curClosed ? `暫停營業（原${curClosed}）` : '暫停營業';
+        noteInput.value = curNote ? `【暫停營業】${curNote}` : '【暫停營業】';
+        showToast('⛔ 已設為「暫停營業」（原本營業時間已保留），按儲存即可生效', 'info');
+      }
+      updateSuspendBtnUI();
+    }
+
+    // ====== 6. Gemini API 呼叫（免費層 gemini-3.5-flash-lite） ======
+    async function callGeminiJson(prompt) {
+      if (!state.apiKey) {
+        openSettingsModal();
+        throw new Error('請先在「連線設定」填入 Gemini API Key');
+      }
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json'
+          }
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error?.message || `HTTP ${res.status}`);
+      }
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const rawText = parts
+        .filter(p => !p.thought && typeof p.text === 'string')
+        .map(p => p.text)
+        .join('')
+        .trim();
+
+      if (!rawText) {
+        const reason = data?.candidates?.[0]?.finishReason || '無回傳內容';
+        throw new Error(`AI 未回傳文字 (${reason})`);
+      }
+
+      const cleaned = rawText
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
       try {
         return JSON.parse(cleaned);
       } catch (e) {
         const fallback = cleaned.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
-        if (fallback) return JSON.parse(fallback[1]);
+        if (fallback) {
+          return JSON.parse(fallback[1]);
+        }
+        throw new Error(`AI 回傳格式異常：${cleaned.slice(0, 60)}`);
       }
-    } else {
-      let msg = `Gemini API 錯誤 (HTTP ${code})`;
-      try { msg = JSON.parse(bodyText)?.error?.message || msg; } catch (e) {}
-      lastError = msg;
-
-      if (code === 503 || code === 429 || /high demand|overloaded|unavailable/i.test(msg)) {
-        continue;
-      }
-      break;
     }
-  }
 
-  if (throwOnError) {
-    throw new Error(lastError);
-  }
-  return null;
-}
+    async function fillNameFromMap() {
+      const mapUrl = document.getElementById('fGoogleMapUrl').value.trim();
+      if (!mapUrl) {
+        showToast('請先貼上 Google Maps 店家連結', 'error');
+        return;
+      }
+      const btn = document.getElementById('aiFillBtn');
+      btn.disabled = true;
+      try {
+        const resolved = await resolveMapUrlViaGAS(mapUrl);
+        if (!resolved.title) throw new Error('無法確認店名，請開啟地圖連結核對分店');
+        const nameField = document.getElementById('fName');
+        if (!nameField.value.trim()) nameField.value = resolved.title;
+        showToast('地圖店名：' + resolved.title + '。請核對分店及營業時間。', 'info');
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
 
-function resolveMapUrl(shortUrl) {
-  const previewHeaders = {
-    'User-Agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'zh-TW,zh;q=0.9,ja;q=0.8,en;q=0.7'
-  };
+    const foundHours = new Map();
 
-  let currentUrl = String(shortUrl || '').trim();
-  let lastHtml = '';
+    async function requestRestaurantHours(name, region, mapUrl) {
+      const response = await fetch(state.gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'lookupHours', name, region, mapUrl })
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'ok') throw new Error(data.error || '請先部署新版 Apps Script');
+      return data;
+    }
 
-  for (let i = 0; i < 6; i++) {
-    const res = UrlFetchApp.fetch(currentUrl, {
-      followRedirects: false,
-      muteHttpExceptions: true,
-      headers: previewHeaders
-    });
-    const code = res.getResponseCode();
-    const headers = res.getAllHeaders();
-    let loc = headers['Location'] || headers['location'];
-    if (Array.isArray(loc)) loc = loc[0];
+    async function findMissingHours() {
+      const button = document.getElementById('findMissingHoursBtn');
+      const progress = document.getElementById('missingHoursProgress');
+      const pending = state.items.filter(item => !item.hours && (item.region || item.googleMapUrl) && !withSearchHours(item).hours);
+      if (!state.gasUrl || !pending.length) {
+        progress.textContent = state.gasUrl ? '目前沒有可查詢的缺漏店家。' : '請先連線 Apps Script。';
+        return;
+      }
+      button.disabled = true;
+      let checked = 0;
+      let found = 0;
+      try {
+        for (const item of pending) {
+          progress.textContent = '搜尋中 ' + (checked + 1) + '/' + pending.length + '，已找到 ' + found + ' 間';
+          const data = await requestRestaurantHours(item.name, item.region, item.googleMapUrl);
+          checked++;
+          if (!data.hours) continue;
+          foundHours.set(String(item.id), { data, name: item.name, region: item.region, mapUrl: item.googleMapUrl });
+          found++;
+          renderList();
+        }
+        progress.textContent = '已找到 ' + found + ' 間並已顯示時段。點「查看來源」可核對及儲存。';
+      } catch (error) {
+        progress.textContent = '已找到 ' + found + ' 間，搜尋中止：' + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
 
-    if (code >= 300 && code < 400 && loc) {
-      if (loc.indexOf('consent.google.com') !== -1) {
-        const m = loc.match(/[?&]continue=([^&]+)/);
-        if (m) {
-          currentUrl = decodeURIComponent(m[1]);
-          continue;
+    async function lookupHoursForForm() {
+      const button = document.getElementById('lookupHoursBtn');
+      const output = document.getElementById('lookupHoursResult');
+      const name = document.getElementById('fName').value.trim();
+      const region = document.getElementById('fRegion').value.trim();
+      const mapUrl = document.getElementById('fGoogleMapUrl').value.trim();
+      if (!state.gasUrl || !name || (!region && !mapUrl)) {
+        output.textContent = '請先連線並填店名，以及分店地區或 Google Maps 連結。';
+        return;
+      }
+      button.disabled = true;
+      output.textContent = '正在搜尋分店地址和營業時間…';
+      const formId = document.getElementById('editId').value;
+      try {
+        const cached = foundHours.get(formId);
+        const data = cached && cached.name === name && cached.region === region && cached.mapUrl === mapUrl
+          ? cached.data
+          : await requestRestaurantHours(name, region, mapUrl);
+        if (formId !== document.getElementById('editId').value ||
+            name !== document.getElementById('fName').value.trim() ||
+            region !== document.getElementById('fRegion').value.trim() ||
+            mapUrl !== document.getElementById('fGoogleMapUrl').value.trim()) return;
+        if (!data.hours) {
+          output.textContent = '找不到有來源且能對上分店的營業時間。';
+          return;
+        }
+        output.textContent = [data.address, data.hours, data.closedDays].filter(Boolean).join('\n') + '\n';
+        data.sources.forEach(source => {
+          const link = document.createElement('a');
+          link.href = source.url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.className = 'underline mr-2 break-all';
+          link.textContent = source.title;
+          output.appendChild(link);
+        });
+        const apply = document.createElement('button');
+        apply.type = 'button';
+        apply.className = 'block mt-2 text-amber-300 underline';
+        apply.textContent = '分店正確，採用搜尋結果';
+        apply.onclick = () => {
+          if (name !== document.getElementById('fName').value.trim() ||
+              region !== document.getElementById('fRegion').value.trim() ||
+              mapUrl !== document.getElementById('fGoogleMapUrl').value.trim()) {
+            output.textContent = '店家資料已變更，請重新搜尋。';
+            return;
+          }
+          document.getElementById('fHours').value = data.hours;
+          if (data.closedDays) document.getElementById('fClosedDays').value = data.closedDays;
+          apply.remove();
+        };
+        output.appendChild(apply);
+      } catch (error) {
+        output.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function runAIRadar() {
+      if (state.items.length === 0) {
+        showToast('目前清單還是空的，先按右下角「＋ 新增食物」吧！', 'info');
+        return;
+      }
+      const btn = document.getElementById('aiRadarBtn');
+      const oldHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span>⏳ AI 分析現在能吃什麼...</span>';
+
+      const t = getTargetTimeInfo();
+      const tzName = state.timezone === 'Asia/Tokyo' ? '日本時間 (JST)' : '台灣時間 (CST)';
+      const locInfo = state.gps
+        ? `GPS座標 (${state.gps.lat.toFixed(4)}, ${state.gps.lng.toFixed(4)})`
+        : (state.regionFilter !== 'all' ? `目前篩選地區：${state.regionFilter}` : '未指定 GPS');
+
+      const candidates = state.items.map(withSearchHours)
+        .map(it => ({ it, st: evaluateOpenStatus(it) }))
+        .filter(({ st }) => st.isOpen)
+        .map(({ it, st }) => ({
+          id: it.id,
+          name: it.name,
+          jpName: it.jpName,
+          region: it.region,
+          proposer: it.proposer,
+          hours: it.hours,
+          closedDays: it.closedDays,
+          status: st.badge,
+          isOpenNow: st.isOpen,
+          votes: it.votes,
+          visited: it.visited,
+          note: it.note
+        }));
+
+      try {
+        const prompt = `你是旅遊美食雷達助手。請根據以下即時條件，從候選清單中挑出最適合「現在立刻去吃」的前 3 間餐廳（嚴格排除未到開季日期、今日公休或已打烊的店家，優先挑選 isOpenNow 為 true、符合地區且還沒吃過的熱門店家）。
+目前日期與時間：${t.year}/${t.formatted} ${tzName}
+位置條件：${locInfo}
+候選清單：${JSON.stringify(candidates)}
+
+請回傳一個 JSON 陣列，每個元素包含 "id"（對應清單中的 id）與 "reason"（推薦原因，說明為何適合目前日期時間與地點、距離打烊時間或必點亮點）。`;
+
+        const picks = await callGeminiJson(prompt);
+        const list = (Array.isArray(picks) ? picks : (picks?.recommendations || []))
+          .filter(p => candidates.some(candidate => String(candidate.id) === String(p?.id)));
+
+        const box = document.getElementById('aiResultBox');
+        const content = document.getElementById('aiResultContent');
+
+        if (!list.length) {
+          content.innerHTML = `<p class="text-slate-300">目前時段清單中沒有明確營業中的店家，建議放寬地區篩選或查看居酒屋／24小時選項。</p>`;
+        } else {
+          content.innerHTML = list.map((p, idx) => {
+            const item = state.items.find(x => String(x.id) === String(p.id));
+            if (!item) return '';
+            const st = evaluateOpenStatus(item);
+            return `
+              <div class="bg-slate-800/90 border border-slate-700 rounded-xl p-3 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <span class="text-xs font-bold text-amber-400">TOP ${idx + 1}</span>
+                    <span class="font-bold text-white text-sm ml-1">${escapeHtml(item.name)}</span>
+                    ${item.region ? `<span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 ml-1">${escapeHtml(item.region)}</span>` : ''}
+                  </div>
+                  <span class="text-[11px] px-2 py-0.5 rounded-full border ${st.color} shrink-0">${st.badge}</span>
+                </div>
+                <p class="text-xs text-slate-300 leading-relaxed">${escapeHtml(p.reason)}</p>
+                <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+                  <a href="${getGoogleMapLink(item)}" target="_blank" rel="noopener" class="py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-[11px] font-semibold text-center">📍 Google 地圖</a>
+                  <a href="${getLiveSearchLink(item)}" target="_blank" rel="noopener" class="py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold text-center">🔎 查今日公休</a>
+                  <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="py-1.5 rounded-lg bg-orange-600/20 hover:bg-orange-600/30 border border-orange-500/40 text-orange-300 text-[11px] font-semibold text-center">🍴 Tabelog</a>
+                </div>
+              </div>
+            `;
+          }).join('');
+        }
+        box.classList.remove('hidden');
+        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch (err) {
+        showToast(`AI 推薦失敗：${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+      }
+    }
+
+    // ====== 7. GPS 定位 ======
+    function getGPSLocation() {
+      if (!navigator.geolocation) {
+        showToast('此瀏覽器不支援 GPS 定位', 'error');
+        return;
+      }
+      const label = document.getElementById('gpsLabel');
+      label.textContent = '定位中...';
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          state.gps = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          label.textContent = `已定位 (${state.gps.lat.toFixed(2)}, ${state.gps.lng.toFixed(2)})`;
+          showToast('📍 已取得目前 GPS 座標，AI 推薦將優先納入距離考量', 'success');
+        },
+        err => {
+          label.textContent = '抓目前位置';
+          showToast('⚠️ 無法取得定位，請確認已允許網站存取位置權限', 'error');
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    }
+
+    // ====== 8. 列表渲染、提案人篩選與一鍵顯示所有食物清單 ======
+    function showAllFoodList() {
+      state.statusFilter = 'all';
+      state.proposerFilter = 'all';
+      state.regionFilter = 'all';
+      state.viewMode = 'compact';
+      localStorage.setItem('ff_view_mode', 'compact');
+
+      const searchEl = document.getElementById('searchInput');
+      if (searchEl) searchEl.value = '';
+
+      document.querySelectorAll('.filter-tab').forEach(btn => {
+        const active = btn.dataset.filter === 'all';
+        btn.className = active
+          ? 'filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500 text-slate-950 shrink-0 transition'
+          : 'filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition';
+      });
+
+      updateViewModeBtn();
+      renderAll();
+      showToast(`📋 已顯示所有食物清單（共 ${state.items.length} 筆）`, 'success');
+    }
+
+    function toggleViewMode() {
+      state.viewMode = state.viewMode === 'card' ? 'compact' : 'card';
+      localStorage.setItem('ff_view_mode', state.viewMode);
+      updateViewModeBtn();
+      renderList();
+    }
+
+    function updateViewModeBtn() {
+      const btn = document.getElementById('viewModeBtn');
+      if (!btn) return;
+      btn.textContent = state.viewMode === 'card' ? '📋 列表檢視' : '🗂️ 卡片檢視';
+    }
+
+    function setStatusFilter(filter) {
+      state.statusFilter = filter;
+      document.querySelectorAll('.filter-tab').forEach(btn => {
+        const active = btn.dataset.filter === filter;
+        btn.className = active
+          ? 'filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500 text-slate-950 shrink-0 transition'
+          : 'filter-tab px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition';
+      });
+      renderList();
+    }
+
+    function setProposerFilter(proposer) {
+      state.proposerFilter = proposer;
+      renderAll();
+    }
+
+    function setRegionFilter(region) {
+      state.regionFilter = region;
+      renderAll();
+    }
+
+    function extractProposerList(proposerStr) {
+      return String(proposerStr || '')
+        .split(/[,、，/&]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+
+    function renderProposers() {
+      const set = new Set();
+      state.items.forEach(it => {
+        extractProposerList(it.proposer).forEach(p => set.add(p));
+      });
+      const proposers = ['all', ...set];
+      const bar = document.getElementById('proposerBar');
+      if (!bar) return;
+      if (proposers.length <= 1) {
+        bar.innerHTML = '';
+        return;
+      }
+      bar.innerHTML = proposers.map(p => {
+        const active = state.proposerFilter === p;
+        const label = p === 'all' ? '👤 全部提案人' : `👤 ${p}`;
+        return `<button onclick="setProposerFilter('${escapeHtml(p)}')" class="px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 transition ${
+          active ? 'bg-amber-400 text-slate-950 font-bold' : 'bg-slate-800/80 text-slate-300 border border-slate-700/80'
+        }">${escapeHtml(label)}</button>`;
+      }).join('');
+    }
+
+    function renderRegions() {
+      const regions = ['all', ...new Set(state.items.map(x => x.region).filter(Boolean))];
+      const bar = document.getElementById('regionBar');
+      bar.innerHTML = regions.map(r => {
+        const active = state.regionFilter === r;
+        const label = r === 'all' ? '📍 全部地區' : r;
+        return `<button onclick="setRegionFilter('${escapeHtml(r)}')" class="px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 transition ${
+          active ? 'bg-slate-200 text-slate-900 font-bold' : 'bg-slate-800/80 text-slate-400 border border-slate-700/80'
+        }">${escapeHtml(label)}</button>`;
+      }).join('');
+    }
+
+    function renderList() {
+      const kw = document.getElementById('searchInput').value.trim().toLowerCase();
+      const container = document.getElementById('restaurantList');
+      const countLabel = document.getElementById('listCountLabel');
+      const resetBtn = document.getElementById('resetFilterBtn');
+      const showAllBtn = document.getElementById('showAllBtn');
+      const showAllBtnText = document.getElementById('showAllBtnText');
+
+      let filtered = state.items.map(withSearchHours).map(item => ({ item, status: evaluateOpenStatus(item) }));
+
+      if (state.proposerFilter !== 'all') {
+        filtered = filtered.filter(x => extractProposerList(x.item.proposer).includes(state.proposerFilter));
+      }
+      if (state.regionFilter !== 'all') {
+        filtered = filtered.filter(x => x.item.region === state.regionFilter);
+      }
+      if (state.statusFilter === 'open') {
+        filtered = filtered.filter(x => x.status.isOpen);
+      } else if (state.statusFilter === 'unvisited') {
+        filtered = filtered.filter(x => !x.item.visited && x.status.code !== 'suspended');
+      } else if (state.statusFilter === 'visited') {
+        filtered = filtered.filter(x => x.item.visited);
+      } else if (state.statusFilter === 'suspended') {
+        filtered = filtered.filter(x => x.status.code === 'suspended');
+      }
+      if (kw) {
+        filtered = filtered.filter(x =>
+          [x.item.name, x.item.jpName, x.item.region, x.item.note, x.item.proposer]
+            .some(f => String(f || '').toLowerCase().includes(kw))
+        );
+      }
+
+      if (state.statusFilter === 'top') {
+        filtered.sort((a, b) => b.item.votes - a.item.votes);
+      } else {
+        filtered.sort((a, b) => (b.status.isOpen - a.status.isOpen) || (b.item.votes - a.item.votes));
+      }
+
+      const total = state.items.length;
+      const shown = filtered.length;
+      const isShowingAll = (
+        shown === total &&
+        state.statusFilter === 'all' &&
+        state.proposerFilter === 'all' &&
+        state.regionFilter === 'all' &&
+        !kw
+      );
+
+      if (showAllBtnText) {
+        showAllBtnText.textContent = `所有食物 (${total})`;
+      }
+      if (showAllBtn) {
+        showAllBtn.className = isShowingAll && state.viewMode === 'compact'
+          ? 'col-span-5 py-2.5 px-2.5 rounded-xl bg-amber-500/20 border border-amber-500 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]'
+          : 'col-span-5 py-2.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow transition active:scale-[0.99]';
+      }
+
+      countLabel.textContent = shown === total
+        ? `目前顯示全部 ${total} 筆食物清單`
+        : `目前篩選顯示 ${shown} / ${total} 筆`;
+
+      if (shown < total) {
+        resetBtn.classList.remove('hidden');
+      } else {
+        resetBtn.classList.add('hidden');
+      }
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="glass-card rounded-2xl p-8 text-center space-y-2">
+            <p class="text-3xl">🍽️</p>
+            <p class="text-sm font-semibold text-slate-300">目前沒有符合條件的食物清單</p>
+            <p class="text-xs text-slate-400">點上方「📋 所有食物」查看全部，或點「📥 地圖清單」匯入</p>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.viewMode === 'compact') {
+        container.className = 'glass-card rounded-2xl divide-y divide-slate-800/90 overflow-hidden';
+        container.innerHTML = filtered.map(({ item, status }, idx) => {
+          const isSuspended = status.code === 'suspended';
+          return `
+            <div class="p-3 flex items-center justify-between gap-2.5 hover:bg-slate-800/50 transition ${item.visited || isSuspended ? 'opacity-65' : ''}">
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[11px] font-mono text-slate-500">#${idx + 1}</span>
+                  <span class="font-bold text-sm text-white ${item.visited ? 'line-through text-slate-400' : ''}">${escapeHtml(item.name)}</span>
+                  ${item.region ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/90 text-amber-300">${escapeHtml(item.region)}</span>` : ''}
+                  <span class="text-[10px] px-2 py-0.5 rounded-full border font-semibold ${status.color}">${status.badge}</span>
+                  ${item.proposer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">👤 ${escapeHtml(item.proposer)}</span>` : ''}
+                </div>
+                <div class="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
+                  ${item.jpName ? `<span class="text-slate-300">${escapeHtml(item.jpName)}</span>` : ''}
+                  ${item.hours ? `<span>🕒 ${escapeHtml(item.hours)}${item.searchHours ? '（搜尋結果）' : ''}</span>` : ''}
+                  ${item.closedDays ? `<span class="${isSuspended ? 'text-fuchsia-300 font-semibold' : ''}">📅 ${escapeHtml(item.closedDays)}</span>` : ''}
+                  ${item.note ? `<span class="text-slate-300">・${escapeHtml(item.note)}</span>` : ''}
+                </div>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <a href="${getGoogleMapLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs" title="Google 地圖">📍</a>
+                <a href="${getLiveSearchLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs" title="查今日公休">🔎</a>
+                <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-orange-600/20 border border-orange-500/40 text-orange-300 text-xs" title="Tabelog">🍴</a>
+                <button onclick="voteItem('${escapeHtml(item.id)}')" class="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold">👍${item.votes}</button>
+                <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 text-slate-400 hover:text-white text-xs" title="編輯">${item.searchHours ? '查看來源' : '✏️'}</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+        return;
+      }
+
+      container.className = 'space-y-3';
+      container.innerHTML = filtered.map(({ item, status }) => {
+        const isSuspended = status.code === 'suspended';
+        return `
+          <article class="glass-card rounded-2xl p-4 space-y-2.5 transition ${item.visited || isSuspended ? 'opacity-70' : ''}">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <h3 class="font-bold text-base text-white ${item.visited ? 'line-through text-slate-400' : ''}">${escapeHtml(item.name)}</h3>
+                  ${item.region ? `<span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-700/90 text-amber-300 font-medium">${escapeHtml(item.region)}</span>` : ''}
+                </div>
+                ${item.jpName ? `<p class="text-xs text-slate-400 mt-0.5 truncate">${escapeHtml(item.jpName)}</p>` : ''}
+              </div>
+              <span class="text-[11px] px-2.5 py-1 rounded-full border font-semibold shrink-0 ${status.color}">
+                ${status.badge}
+              </span>
+            </div>
+
+            <div class="text-xs text-slate-300 space-y-1">
+              ${item.hours ? `<p>🕒 <span class="text-slate-400">營業：</span>${escapeHtml(item.hours)}${item.searchHours ? '（搜尋結果）' : ''}</p>` : ''}
+              ${item.closedDays ? `<p class="${isSuspended ? 'text-fuchsia-300 font-semibold' : ''}">📅 <span class="text-slate-400">公休／狀態：</span>${escapeHtml(item.closedDays)}</p>` : ''}
+              ${item.note ? `<p>📝 <span class="text-slate-400">備註：</span>${escapeHtml(item.note)}</p>` : ''}
+            </div>
+
+            <!-- Google Maps / Google 查公休 / Tabelog 三連結 -->
+            <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+              <a href="${getGoogleMapLink(item)}" target="_blank" rel="noopener" class="py-2 px-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-xs font-bold flex items-center justify-center gap-1 transition">
+                <span>📍</span>
+                <span>Google 地圖</span>
+              </a>
+              <a href="${getLiveSearchLink(item)}" target="_blank" rel="noopener" class="py-2 px-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center justify-center gap-1 transition">
+                <span>🔎</span>
+                <span>查今日公休</span>
+              </a>
+              <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="py-2 px-2 rounded-xl bg-orange-600/20 hover:bg-orange-600/30 border border-orange-500/40 text-orange-300 text-xs font-bold flex items-center justify-center gap-1 transition">
+                <span>🍴</span>
+                <span>Tabelog</span>
+              </a>
+            </div>
+
+            <!-- 底部操作列：投票、已吃標記、編輯、刪除 -->
+            <div class="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs">
+              <div class="flex items-center gap-2">
+                <button onclick="voteItem('${escapeHtml(item.id)}')" class="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold flex items-center gap-1 active:scale-95 transition">
+                  <span>👍 想吃</span>
+                  <span>${item.votes}</span>
+                </button>
+                <button onclick="toggleVisited('${escapeHtml(item.id)}')" class="px-2.5 py-1 rounded-lg border transition ${
+                  item.visited
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 font-semibold'
+                    : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                }">
+                  ${item.visited ? '✅ 已攻略' : '⬜ 標記已吃'}
+                </button>
+              </div>
+
+              <div class="flex items-center gap-2 text-slate-400">
+                ${item.proposer ? `<span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">👤 ${escapeHtml(item.proposer)}</span>` : ''}
+                <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 hover:text-white" title="編輯">${item.searchHours ? '查看來源' : '✏️'}</button>
+                <button onclick="deleteItem('${escapeHtml(item.id)}')" class="p-1.5 hover:text-rose-400" title="刪除">🗑️</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function renderAll() {
+      renderProposers();
+      renderRegions();
+      renderSavedListsUI();
+      renderList();
+    }
+
+    // ====== 9. 新增 / 編輯（含手動防重複檢查） / 投票 / 刪除 ======
+    function openAddModal() {
+      document.getElementById('lookupHoursResult').replaceChildren();
+      document.getElementById('modalTitle').textContent = '新增想吃的食物／餐廳';
+      document.getElementById('editId').value = '';
+      ['fName', 'fJpName', 'fRegion', 'fHours', 'fClosedDays', 'fGoogleMapUrl', 'fTabelogUrl', 'fNote'].forEach(id => {
+        document.getElementById(id).value = '';
+      });
+      document.getElementById('fProposer').value = state.myName || localStorage.getItem('ff_proposer') || '';
+      updateSuspendBtnUI();
+      document.getElementById('itemModal').classList.remove('hidden');
+    }
+
+    function openEditModal(id) {
+      document.getElementById('lookupHoursResult').replaceChildren();
+      const item = state.items.find(x => String(x.id) === String(id));
+      if (!item) return;
+      document.getElementById('modalTitle').textContent = '編輯餐廳資訊';
+      document.getElementById('editId').value = item.id;
+      document.getElementById('fName').value = item.name;
+      document.getElementById('fJpName').value = item.jpName;
+      document.getElementById('fRegion').value = item.region;
+      document.getElementById('fHours').value = item.hours;
+      document.getElementById('fClosedDays').value = item.closedDays;
+      document.getElementById('fGoogleMapUrl').value = item.googleMapUrl;
+      document.getElementById('fTabelogUrl').value = item.tabelogUrl;
+      document.getElementById('fProposer').value = item.proposer;
+      document.getElementById('fNote').value = item.note;
+      updateSuspendBtnUI();
+      document.getElementById('itemModal').classList.remove('hidden');
+      if (foundHours.has(String(id))) lookupHoursForForm();
+    }
+
+    function closeAddModal() {
+      document.getElementById('itemModal').classList.add('hidden');
+    }
+
+    async function saveItem() {
+      const name = document.getElementById('fName').value.trim();
+      if (!name) {
+        showToast('請輸入店名或料理名稱', 'error');
+        return;
+      }
+      const editId = document.getElementById('editId').value;
+      const proposer = document.getElementById('fProposer').value.trim();
+      if (proposer && !proposer.includes(',')) {
+        localStorage.setItem('ff_proposer', proposer);
+        if (!state.myName) {
+          state.myName = proposer;
+          localStorage.setItem('ff_my_name', proposer);
         }
       }
-      currentUrl = loc.startsWith('http') ? loc : 'https://www.google.com' + loc;
-    } else {
-      lastHtml = res.getContentText();
-      break;
+
+      const fields = {
+        name,
+        jpName: document.getElementById('fJpName').value.trim(),
+        region: document.getElementById('fRegion').value.trim(),
+        proposer,
+        hours: document.getElementById('fHours').value.trim(),
+        closedDays: document.getElementById('fClosedDays').value.trim(),
+        googleMapUrl: document.getElementById('fGoogleMapUrl').value.trim(),
+        tabelogUrl: document.getElementById('fTabelogUrl').value.trim(),
+        note: document.getElementById('fNote').value.trim()
+      };
+
+      if (!editId) {
+        const dup = fields.googleMapUrl && state.items.find(it => it.googleMapUrl === fields.googleMapUrl);
+
+        if (dup) {
+          closeAddModal();
+          const existingProposers = extractProposerList(dup.proposer);
+          if (proposer && !existingProposers.some(p => p.toLowerCase() === proposer.toLowerCase())) {
+            dup.proposer = [...existingProposers, proposer].join(', ');
+          }
+          dup.votes = (Number(dup.votes) || 1) + 1;
+          renderAll();
+          await pushToSheet({
+            action: 'update',
+            id: dup.id,
+            fields: { proposer: dup.proposer, votes: dup.votes }
+          });
+          showToast(`⏭️ 「${dup.name}」已在清單中，不重複新增（已幫想吃票數 +1）`, 'info');
+          return;
+        }
+      }
+
+      closeAddModal();
+
+      if (editId) {
+        const idx = state.items.findIndex(x => String(x.id) === String(editId));
+        if (idx !== -1) {
+          state.items[idx] = { ...state.items[idx], ...fields };
+          renderAll();
+          if (await pushToSheet({ action: 'update', id: editId, fields })) showToast('✅ 已更新餐廳資訊', 'success');
+        }
+      } else {
+        const newItem = {
+          id: String(Date.now()),
+          ...fields,
+          votes: 1,
+          visited: false
+        };
+        state.items.unshift(newItem);
+        renderAll();
+        if (await pushToSheet({ action: 'add', item: newItem })) showToast('✅ 已新增並同步至試算表', 'success');
+      }
     }
-  }
 
-  let extractedTitle = '';
-  let extractedDesc = '';
-
-  const ogTitleMatch = lastHtml.match(/property=["']og:title["'][^>]*content=["']([^"']+)["']/i) ||
-                       lastHtml.match(/content=["']([^"']+)["'][^>]*property=["']og:title["']/i);
-  if (ogTitleMatch && ogTitleMatch[1]) {
-    extractedTitle = decodeEntities(ogTitleMatch[1]);
-  }
-
-  const ogDescMatch = lastHtml.match(/property=["']og:description["'][^>]*content=["']([^"']+)["']/i) ||
-                      lastHtml.match(/content=["']([^"']+)["'][^>]*property=["']og:description["']/i);
-  if (ogDescMatch && ogDescMatch[1]) {
-    extractedDesc = decodeEntities(ogDescMatch[1]);
-  }
-
-  extractedTitle = extractedTitle
-    .replace(/\s*[-–—]\s*Google\s*(地圖|Maps).*$/i, '')
-    .replace(/^Google\s*(地圖|Maps)$/i, '')
-    .trim();
-
-  if (!extractedTitle) {
-    const placeMatch = currentUrl.match(/\/maps\/place\/([^\/\@\?]+)/);
-    if (placeMatch && placeMatch[1]) {
-      extractedTitle = decodeURIComponent(placeMatch[1].replace(/\+/g, ' ')).trim();
+    async function voteItem(id) {
+      const item = state.items.find(x => String(x.id) === String(id));
+      if (!item) return;
+      item.votes = (Number(item.votes) || 0) + 1;
+      renderList();
+      await pushToSheet({ action: 'update', id: item.id, fields: { votes: item.votes } });
     }
-  }
 
-  return {
-    expandedUrl: currentUrl,
-    title: extractedTitle,
-    description: extractedDesc
-  };
-}
+    async function toggleVisited(id) {
+      const item = state.items.find(x => String(x.id) === String(id));
+      if (!item) return;
+      item.visited = !item.visited;
+      renderList();
+      await pushToSheet({ action: 'update', id: item.id, fields: { visited: item.visited } });
+    }
 
-function decodeEntities(str) {
-  return String(str || '')
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(dec))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/&amp;/g, '&')
-    .replace(/&#39;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
-}
+    async function deleteItem(id) {
+      if (!confirm('確定要從清單與試算表刪除此筆資料嗎？')) return;
+      state.items = state.items.filter(x => String(x.id) !== String(id));
+      renderAll();
+      if (await pushToSheet({ action: 'delete', id })) showToast('🗑️ 已刪除該筆資料', 'info');
+    }
 
-function jsonResponse(obj) {
-  return ContentService
-    .createTextOutput(JSON.stringify(obj))
-    .setMimeType(ContentService.MimeType.JSON);
-}
+    // ====== 10. 設定視窗與分享連結 ======
+    function openSettingsModal() {
+      document.getElementById('cfgMyName').value = state.myName;
+      document.getElementById('cfgGasUrl').value = state.gasUrl;
+      document.getElementById('cfgApiKey').value = state.apiKey;
+      document.getElementById('settingsModal').classList.remove('hidden');
+    }
+
+    function closeSettingsModal() {
+      document.getElementById('settingsModal').classList.add('hidden');
+    }
+
+    async function saveSettings() {
+      state.myName = document.getElementById('cfgMyName').value.trim();
+      state.gasUrl = document.getElementById('cfgGasUrl').value.trim() || DEFAULT_GAS_URL;
+      state.apiKey = document.getElementById('cfgApiKey').value.trim();
+      localStorage.setItem('ff_my_name', state.myName);
+      if (state.myName) localStorage.setItem('ff_proposer', state.myName);
+      localStorage.setItem('ff_gas_url', state.gasUrl);
+      localStorage.setItem('ff_api_key', state.apiKey);
+      syncUrlQueryWithSettings();
+      closeSettingsModal();
+      showToast('✅ 設定已儲存並寫入網址參數，正在同步試算表...', 'success');
+
+      if (state.gasUrl) {
+        try {
+          await fetch(state.gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'saveConfig',
+              apiKey: state.apiKey,
+              savedLists: state.savedLists
+            })
+          });
+        } catch (e) {}
+      }
+      syncFromSheet(true);
+    }
+
+    function copySheetHeaders() {
+      const tsv = HEADERS.join('\t');
+      navigator.clipboard.writeText(tsv).then(() => {
+        showToast('📋 已複製 12 欄標題列，請回到試算表 A1 直接貼上', 'success');
+      });
+    }
+
+    function copyShareLink() {
+      const gas = document.getElementById('cfgGasUrl').value.trim() || state.gasUrl;
+      const key = document.getElementById('cfgApiKey').value.trim() || state.apiKey;
+      const queryParts = [];
+      if (gas) queryParts.push(`gas=${encodeURIComponent(gas)}`);
+      if (key) queryParts.push(`key=${encodeURIComponent(key)}`);
+      const shareUrl = `${location.origin}${location.pathname}${queryParts.length ? '?' + queryParts.join('&') : ''}`;
+      navigator.clipboard.writeText(shareUrl).then(() => {
+        showToast('🔗 已複製旅伴專屬分享連結，可直接貼進 LINE 群組', 'success');
+      });
+    }
+
+    // ====== 啟動初始化 ======
+    updateViewModeBtn();
+    updateClockUI();
+    setInterval(updateClockUI, 1000);
+    setInterval(renderList, 60000);
+    syncFromSheet(false);
+  </script>
+</body>
+</html>
