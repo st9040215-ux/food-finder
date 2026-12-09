@@ -50,7 +50,7 @@
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
               <h1 class="text-lg font-bold tracking-tight text-white leading-tight">食物找尋</h1>
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-semibold">每日自動更新</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-semibold">同步地圖清單</span>
             </div>
             <div class="flex items-center gap-1.5 text-xs text-slate-400 flex-wrap mt-0.5">
               <span id="liveClock" class="font-mono text-amber-400 font-semibold">--:--:--</span>
@@ -250,9 +250,9 @@
       <div>
         <label class="block text-xs text-slate-400 mb-1">店名或直接貼上 Google Maps 連結 *</label>
         <div class="flex gap-2">
-          <input type="text" id="fName" oninput="handleSmartPaste(this.value)" placeholder="輸入店名或貼上地圖連結，再按 AI 補齊" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
-          <button type="button" onclick="autoFillWithAI()" id="aiFillBtn" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 flex items-center gap-1 transition">
-            <span>✨ AI 補齊</span>
+          <input type="text" id="fName" oninput="handleSmartPaste(this.value)" placeholder="輸入店名或貼上地圖連結，再按 讀取地圖店名" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+          <button type="button" onclick="fillNameFromMap()" id="aiFillBtn" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 flex items-center gap-1 transition">
+            <span>✨ 讀取地圖店名</span>
           </button>
         </div>
       </div>
@@ -296,7 +296,7 @@
       </div>
 
       <div>
-        <label class="block text-xs text-slate-400 mb-1">Google Maps 連結（貼上後可直接按上方「✨ AI 補齊」）</label>
+        <label class="block text-xs text-slate-400 mb-1">Google Maps 連結（貼上後可直接按上方「✨ 讀取地圖店名」）</label>
         <input type="url" id="fGoogleMapUrl" placeholder="https://maps.app.goo.gl/..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
       </div>
 
@@ -671,13 +671,37 @@
     }
 
     function checkSegmentDayOfWeek(seg, dayIdx) {
-      const hasWeekday = /平日|週一[至~～-]週五|一[至~～-]五/.test(seg);
-      const hasWeekend = /假日|週末|六日|週六日|週六[、,及]週日/.test(seg);
-      if (!hasWeekday && !hasWeekend) return 'neutral';
-      const isWeekend = (dayIdx === 0 || dayIdx === 6);
-      if (hasWeekday && !isWeekend) return 'match';
-      if (hasWeekend && isWeekend) return 'match';
-      return 'mismatch';
+      const label = seg.replace(/(?:、|，|,|及)\s*(?=[一二三四五六日天])/g, '週').split(/\d{1,2}[:：]\d{2}/)[0];
+      const names = ['日', '一', '二', '三', '四', '五', '六'];
+      const days = new Set();
+      if (/平日/.test(label)) [1, 2, 3, 4, 5].forEach(d => days.add(d));
+      if (/假日|週末|周末|六日/.test(label)) [0, 6].forEach(d => days.add(d));
+      const range = label.match(/(?:週|周|星期|禮拜)?([一二三四五六日天])\s*[至到~～–—-]\s*(?:週|周|星期|禮拜)?([一二三四五六日天])/);
+      if (range) {
+        const first = names.indexOf(range[1].replace('天', '日'));
+        const last = names.indexOf(range[2].replace('天', '日'));
+        for (let offset = 0; offset <= (last - first + 7) % 7; offset++) days.add((first + offset) % 7);
+      }
+      for (const match of label.matchAll(/(?:週|周|星期|禮拜)([一二三四五六日天]+)/g)) {
+        for (const name of match[1]) days.add(names.indexOf(name.replace('天', '日')));
+      }
+      for (const match of label.matchAll(/([日月火水木金土])曜/g)) days.add('日月火水木金土'.indexOf(match[1]));
+      for (const match of label.matchAll(/\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat)(?:day|sday|nesday|rsday|urday)?\b/gi)) {
+        days.add(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(match[1].toLowerCase()));
+      }
+      return days.size ? (days.has(dayIdx) ? 'match' : 'mismatch') : 'neutral';
+    }
+
+    function parseOpeningIntervals(hours) {
+      return Array.from(hours.matchAll(/(\d{1,2})[:：](\d{2})\s*[-~～–—]\s*(\d{1,2})[:：](\d{2})/g), match => {
+        const [, sh, sm, eh, em] = match;
+        if (+sh > 23 || +sm > 59 || +eh > 24 || +em > 59 || (+eh === 24 && +em !== 0)) return null;
+        const start = +sh * 60 + +sm;
+        let end = +eh * 60 + +em;
+        if (end === start) return null;
+        if (end < start) end += 1440;
+        return { start, end, rawStart: sh.padStart(2, '0') + ':' + sm, rawEnd: eh.padStart(2, '0') + ':' + em };
+      }).filter(Boolean).sort((a, b) => a.start - b.start);
     }
 
     function evaluateOpenStatus(item) {
@@ -700,32 +724,26 @@
         };
       }
 
-      const dayTokens = [
-        ['日', '日曜', 'Sun'],
-        ['一', '月曜', 'Mon'],
-        ['二', '火曜', 'Tue'],
-        ['三', '水曜', 'Wed'],
-        ['四', '木曜', 'Thu'],
-        ['五', '金曜', 'Fri'],
-        ['六', '土曜', 'Sat']
-      ];
-      if (closedStr && !/無休|年中無休|無/.test(closedStr)) {
-        const todayKeys = dayTokens[t.dayIdx];
-        if (todayKeys.some(k => closedStr.includes(k))) {
-          return {
-            code: 'closed',
-            badge: `🔴 今日公休 (週${t.zhDay})`,
-            color: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-            isOpen: false
-          };
+      const rawSegments = hoursStr.split(/[|;；\n]+|\s+\/\s+/).map(s => s.trim()).filter(Boolean);
+      const isDayClosed = day => checkSegmentDayOfWeek(closedStr, day) === 'match';
+      const previous = new Date(Date.UTC(+t.year, t.monthNum - 1, t.dayNum - 1));
+      if (!isDayClosed(previous.getUTCDay())) {
+        const overnight = rawSegments
+          .filter(seg => ['none', 'active'].includes(checkSegmentDateRule(seg, previous.getUTCMonth() + 1, previous.getUTCDate()).state))
+          .filter(seg => checkSegmentDayOfWeek(seg, previous.getUTCDay()) !== 'mismatch')
+          .flatMap(parseOpeningIntervals)
+          .find(iv => iv.end > 1440 + t.totalMinutes);
+        if (overnight) {
+          const remain = overnight.end - 1440 - t.totalMinutes;
+          return { code: remain <= 60 ? 'closing' : 'open', badge: '🟢 跨午夜營業中 (至 ' + overnight.rawEnd + ')', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', isOpen: true };
         }
       }
-
-      if (!hoursStr) {
-        return { code: 'unknown', badge: '⚪ 未填時段', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
+      if (isDayClosed(t.dayIdx)) {
+        return { code: 'closed', badge: '🔴 今日公休 (週' + t.zhDay + ')', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
       }
-
-      const rawSegments = hoursStr.split(/[|;；\n]+|\s+\/\s+/).map(s => s.trim()).filter(Boolean);
+      if (!rawSegments.length) {
+        return { code: 'unknown', badge: '⚪ 營業時間待確認', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
+      }
       const evaluatedSegs = rawSegments.map(seg => ({
         seg,
         dateInfo: checkSegmentDateRule(seg, t.monthNum, t.dayNum),
@@ -765,20 +783,7 @@
         return { code: 'open', badge: '🟢 24小時營業', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', isOpen: true };
       }
 
-      const regex = /(\d{1,2})[:：](\d{2})\s*[-~～–—]\s*(\d{1,2})[:：](\d{2})/g;
-      let match;
-      const intervals = [];
-      while ((match = regex.exec(effectiveHoursStr)) !== null) {
-        const start = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
-        let end = parseInt(match[3], 10) * 60 + parseInt(match[4], 10);
-        if (end <= start) end += 1440;
-        intervals.push({
-          start,
-          end,
-          rawStart: `${match[1].padStart(2, '0')}:${match[2]}`,
-          rawEnd: `${match[3].padStart(2, '0')}:${match[4]}`
-        });
-      }
+      const intervals = parseOpeningIntervals(effectiveHoursStr);
 
       if (intervals.length === 0) {
         if (hasDateRules) {
@@ -789,7 +794,7 @@
 
       const nowMin = t.totalMinutes;
       for (const iv of intervals) {
-        const checkMin = (nowMin < iv.start && iv.end > 1440) ? nowMin + 1440 : nowMin;
+        const checkMin = nowMin;
         if (checkMin >= iv.start && checkMin < iv.end) {
           const remain = iv.end - checkMin;
           if (remain <= 60) {
@@ -807,10 +812,9 @@
         return { code: 'closed', badge: `🔴 尚未營業 (${nextShift.rawStart} 開門)`, color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
       }
 
-      const firstOpen = intervals[0]?.rawStart;
       return {
         code: 'closed',
-        badge: firstOpen ? `🔴 今日已打烊 (明日 ${firstOpen})` : '🔴 今日已打烊',
+        badge: '🔴 今日已打烊',
         color: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
         isOpen: false
       };
@@ -916,7 +920,7 @@
 
     async function pushToSheet(payload) {
       localStorage.setItem('ff_items', JSON.stringify(state.items));
-      if (!state.gasUrl) return;
+      if (!state.gasUrl) return false;
       setSyncStatus('loading', '寫入中...');
       try {
         const res = await fetch(state.gasUrl, {
@@ -924,12 +928,17 @@
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify(payload)
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setSyncStatus('ok', `已同步 (${state.items.length})`);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const result = await res.json();
+        const expectedStatus = { add: 'added', update: 'updated', delete: 'deleted' }[payload.action];
+        if (result.status !== expectedStatus) throw new Error(result.error || '試算表未確認寫入');
+        setSyncStatus('ok', '已同步 (' + state.items.length + ')');
+        return true;
       } catch (err) {
         console.error(err);
         setSyncStatus('error', '寫入失敗');
-        showToast(`⚠️ 寫入試算表失敗：${err.message}`, 'error');
+        showToast('⚠️ 寫入試算表失敗：' + err.message, 'error');
+        return false;
       }
     }
 
@@ -1157,9 +1166,9 @@
           throw new Error('請先將新版 Apps Script 部署為「建立新版本」');
         }
         await syncFromSheet(false);
-        const addMsg = data.listImportedCount ? `、清單新增 ${data.listImportedCount} 間` : '';
-        const remMsg = data.listRemovedCount ? `、清單移除 ${data.listRemovedCount} 間` : '';
-        showToast(`✅ 巡檢完成（檢查 ${data.total ?? state.items.length} 間、營業更新 ${data.updatedCount ?? 0} 間${addMsg}${remMsg}）`, 'success');
+        if (data?.status !== 'ok') throw new Error(data?.error || '同步失敗');
+        const added = data.listImportedCount || 0;
+        showToast('✅ 地圖清單同步完成，新增 ' + added + ' 間', 'success');
       } catch (err) {
         showToast(`⚠️ 背景巡檢失敗：${err.message}`, 'error');
       } finally {
@@ -1186,7 +1195,8 @@
       if (data?.status === 'not_found') {
         throw new Error('Apps Script 尚未更新為新版（請至 Apps Script 點「管理部署作業 ＞ 建立新版本」）');
       }
-      return { title: data?.title || '', desc: data?.description || '' };
+      if (data?.status !== 'ok') throw new Error(data?.error || '地圖連結解析失敗');
+      return { title: data.title || '' };
     }
 
     // ====== 5. Google Maps / 即時公休直搜 / Tabelog 連結產生器 ======
@@ -1224,8 +1234,8 @@
         document.getElementById('fName').value = restText;
         showToast(
           restText
-            ? '📍 已分離店名與 Google Maps 連結，按「✨ AI 補齊」即可完成'
-            : '📍 已歸類至 Google Maps 連結，直接按「✨ AI 補齊」即可自動抓店名',
+            ? '📍 已分離店名與 Google Maps 連結，按「✨ 讀取地圖店名」即可完成'
+            : '📍 已歸類至 Google Maps 連結，直接按「✨ 讀取地圖店名」即可自動抓店名',
           'info'
         );
         return;
@@ -1342,65 +1352,24 @@
       }
     }
 
-    async function autoFillWithAI() {
-      let name = document.getElementById('fName').value.trim();
-      const region = document.getElementById('fRegion').value.trim();
+    async function fillNameFromMap() {
       const mapUrl = document.getElementById('fGoogleMapUrl').value.trim();
-
-      if (!name && !mapUrl) {
-        showToast('請先輸入餐廳名稱或貼上 Google Maps 連結再按 AI 補齊', 'error');
+      if (!mapUrl) {
+        showToast('請先貼上 Google Maps 店家連結', 'error');
         return;
       }
-
       const btn = document.getElementById('aiFillBtn');
-      const oldText = btn.innerHTML;
       btn.disabled = true;
-
       try {
-        let extraDesc = '';
-        if (!name && mapUrl) {
-          btn.innerHTML = '<span>📍 解析連結中...</span>';
-          const resolved = await resolveMapUrlViaGAS(mapUrl);
-          if (!resolved.title) {
-            throw new Error('Google 未公開此連結的標題文字，請在第一格手動輸入店名再按 AI 補齊');
-          }
-          name = resolved.title;
-          extraDesc = resolved.desc;
-          document.getElementById('fName').value = name.split('·')[0].trim();
-        }
-
-        btn.innerHTML = '<span>⏳ AI 補齊中...</span>';
-        const prompt = `請針對以下餐廳線索提供標準資訊，並回傳 JSON 物件：
-餐廳線索：${JSON.stringify(name)}
-補充描述：${JSON.stringify(extraDesc || '無')}
-地區提示：${JSON.stringify(region || '請從線索中的地址或知名分店判斷')}
-
-請輸出包含以下 6 個字串欄位的 JSON 物件：
-- "cleanName": 簡潔易讀的繁體中文或常用店名（去除地址與分隔符號，只保留純店名）
-- "jpName": 官方日文店名（若為台灣或非日本餐廳則填寫繁體中文全名）
-- "region": 所在城市或主要商圈（例如：札幌、小樽、比羅夫、俱知安、台北）
-- "hours": 常見營業時間（24小時制。若線索中包含起始日期如 12/12起 請保留在前方；若平假日不同請用 "平日 11:30-14:30, 17:00-21:00 | 六日 11:00-22:00" 格式）
-- "closedDays": 常見公休日（例如：週三、無休；若線索顯示暫停營業或臨時休業請寫「暫停營業」）
-- "note": 一句話必點招牌菜、排隊提醒或季節營業注意事項`;
-
-        const info = await callGeminiJson(prompt);
-
-        if (info.cleanName) {
-          document.getElementById('fName').value = info.cleanName;
-        }
-        if (info.jpName && !document.getElementById('fJpName').value) document.getElementById('fJpName').value = info.jpName;
-        if (info.region && !document.getElementById('fRegion').value) document.getElementById('fRegion').value = info.region;
-        if (info.hours && !document.getElementById('fHours').value) document.getElementById('fHours').value = info.hours;
-        if (info.closedDays && !document.getElementById('fClosedDays').value) document.getElementById('fClosedDays').value = info.closedDays;
-        if (info.note && !document.getElementById('fNote').value) document.getElementById('fNote').value = info.note;
-
-        updateSuspendBtnUI();
-        showToast('✨ AI 已自動補齊店家資訊，請確認後儲存', 'success');
+        const resolved = await resolveMapUrlViaGAS(mapUrl);
+        if (!resolved.title) throw new Error('無法確認店名，請開啟地圖連結核對分店');
+        const nameField = document.getElementById('fName');
+        if (!nameField.value.trim()) nameField.value = resolved.title;
+        showToast('地圖店名：' + resolved.title + '。請核對分店及營業時間。', 'info');
       } catch (err) {
-        showToast(`AI 查詢失敗：${err.message}`, 'error');
+        showToast(err.message, 'error');
       } finally {
         btn.disabled = false;
-        btn.innerHTML = oldText;
       }
     }
 
@@ -1422,7 +1391,7 @@
 
       const candidates = state.items
         .map(it => ({ it, st: evaluateOpenStatus(it) }))
-        .filter(({ st }) => st.code !== 'suspended')
+        .filter(({ st }) => st.isOpen)
         .map(({ it, st }) => ({
           id: it.id,
           name: it.name,
@@ -1447,7 +1416,8 @@
 請回傳一個 JSON 陣列，每個元素包含 "id"（對應清單中的 id）與 "reason"（推薦原因，說明為何適合目前日期時間與地點、距離打烊時間或必點亮點）。`;
 
         const picks = await callGeminiJson(prompt);
-        const list = Array.isArray(picks) ? picks : (picks.recommendations || []);
+        const list = (Array.isArray(picks) ? picks : (picks?.recommendations || []))
+          .filter(p => candidates.some(candidate => String(candidate.id) === String(p?.id)));
 
         const box = document.getElementById('aiResultBox');
         const content = document.getElementById('aiResultContent');
@@ -1795,13 +1765,6 @@
     }
 
     // ====== 9. 新增 / 編輯（含手動防重複檢查） / 投票 / 刪除 ======
-    function normalizeClientKey(str) {
-      return String(str || '')
-        .toLowerCase()
-        .replace(/[\s　・\-－—_()（）【】\[\]'"’‘]+/g, '')
-        .trim();
-    }
-
     function openAddModal() {
       document.getElementById('modalTitle').textContent = '新增想吃的食物／餐廳';
       document.getElementById('editId').value = '';
@@ -1864,16 +1827,7 @@
       };
 
       if (!editId) {
-        const k1 = normalizeClientKey(fields.name);
-        const k2 = normalizeClientKey(fields.jpName);
-        const dup = state.items.find(it => {
-          const ik1 = normalizeClientKey(it.name);
-          const ik2 = normalizeClientKey(it.jpName);
-          if (k1 && (ik1 === k1 || ik2 === k1)) return true;
-          if (k2 && (ik1 === k2 || ik2 === k2)) return true;
-          if (fields.googleMapUrl && it.googleMapUrl && fields.googleMapUrl === it.googleMapUrl) return true;
-          return false;
-        });
+        const dup = fields.googleMapUrl && state.items.find(it => it.googleMapUrl === fields.googleMapUrl);
 
         if (dup) {
           closeAddModal();
@@ -1900,8 +1854,7 @@
         if (idx !== -1) {
           state.items[idx] = { ...state.items[idx], ...fields };
           renderAll();
-          await pushToSheet({ action: 'update', id: editId, fields });
-          showToast('✅ 已更新餐廳資訊', 'success');
+          if (await pushToSheet({ action: 'update', id: editId, fields })) showToast('✅ 已更新餐廳資訊', 'success');
         }
       } else {
         const newItem = {
@@ -1912,8 +1865,7 @@
         };
         state.items.unshift(newItem);
         renderAll();
-        await pushToSheet({ action: 'add', item: newItem });
-        showToast('✅ 已新增並同步至試算表', 'success');
+        if (await pushToSheet({ action: 'add', item: newItem })) showToast('✅ 已新增並同步至試算表', 'success');
       }
     }
 
@@ -1937,8 +1889,7 @@
       if (!confirm('確定要從清單與試算表刪除此筆資料嗎？')) return;
       state.items = state.items.filter(x => String(x.id) !== String(id));
       renderAll();
-      await pushToSheet({ action: 'delete', id });
-      showToast('🗑️ 已刪除該筆資料', 'info');
+      if (await pushToSheet({ action: 'delete', id })) showToast('🗑️ 已刪除該筆資料', 'info');
     }
 
     // ====== 10. 設定視窗與分享連結 ======
