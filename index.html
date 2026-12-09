@@ -401,7 +401,7 @@
   <div id="toast" class="hidden fixed safe-toast left-1/2 -translate-x-1/2 z-50 max-w-md w-[90%] px-4 py-3 rounded-xl text-xs font-semibold shadow-2xl border transition-all"></div>
 
   <script>
-    // ====== 1. PWA Manifest 與圖示動態更新（完整保留網址中的連線參數） ======
+    // ====== 1. PWA Manifest 與圖示動態更新（完整保留網址中的 ? 連線參數） ======
     let _manifestBlobUrl = null;
     function updatePWAManifest() {
       const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#0f172a"/><text x="50" y="66" font-size="56" text-anchor="middle">🍜</text></svg>`;
@@ -443,21 +443,21 @@
       gps: null
     };
 
-    function syncUrlHashWithSettings() {
-      const hashParts = [];
-      if (state.gasUrl) hashParts.push(`gas=${encodeURIComponent(state.gasUrl)}`);
-      if (state.apiKey) hashParts.push(`key=${encodeURIComponent(state.apiKey)}`);
-      const newHash = hashParts.length ? '#' + hashParts.join('&') : '';
-      if (newHash && location.hash !== newHash) {
-        history.replaceState(null, '', location.pathname + newHash);
+    function syncUrlQueryWithSettings() {
+      const queryParts = [];
+      if (state.gasUrl) queryParts.push(`gas=${encodeURIComponent(state.gasUrl)}`);
+      if (state.apiKey) queryParts.push(`key=${encodeURIComponent(state.apiKey)}`);
+      const newSearch = queryParts.length ? '?' + queryParts.join('&') : '';
+      if (newSearch && (location.search !== newSearch || location.hash)) {
+        history.replaceState(null, '', location.pathname + newSearch);
       }
       updatePWAManifest();
     }
 
     (function parseShareParams() {
-      const rawHash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
       const rawSearch = window.location.search.startsWith('?') ? window.location.search.slice(1) : '';
-      const params = new URLSearchParams(rawHash || rawSearch);
+      const rawHash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+      const params = new URLSearchParams(rawSearch || rawHash);
       let updated = false;
       if (params.get('gas')) {
         state.gasUrl = params.get('gas').trim();
@@ -469,9 +469,9 @@
         localStorage.setItem('ff_api_key', state.apiKey);
         updated = true;
       }
-      syncUrlHashWithSettings();
+      syncUrlQueryWithSettings();
       if (updated) {
-        setTimeout(() => showToast('✅ 已套用連線設定（加入書籤或桌面捷徑皆會永久保留）', 'success'), 300);
+        setTimeout(() => showToast('✅ 已套用連線設定（加入書籤或桌面捷徑皆會保留）', 'success'), 300);
       }
     })();
 
@@ -1949,7 +1949,7 @@
       if (state.myName) localStorage.setItem('ff_proposer', state.myName);
       localStorage.setItem('ff_gas_url', state.gasUrl);
       localStorage.setItem('ff_api_key', state.apiKey);
-      syncUrlHashWithSettings();
+      syncUrlQueryWithSettings();
       closeSettingsModal();
       showToast('✅ 設定已儲存並寫入網址參數，正在同步試算表...', 'success');
 
@@ -1979,10 +1979,10 @@
     function copyShareLink() {
       const gas = document.getElementById('cfgGasUrl').value.trim() || state.gasUrl;
       const key = document.getElementById('cfgApiKey').value.trim() || state.apiKey;
-      const hashParts = [];
-      if (gas) hashParts.push(`gas=${encodeURIComponent(gas)}`);
-      if (key) hashParts.push(`key=${encodeURIComponent(key)}`);
-      const shareUrl = `${location.origin}${location.pathname}${hashParts.length ? '#' + hashParts.join('&') : ''}`;
+      const queryParts = [];
+      if (gas) queryParts.push(`gas=${encodeURIComponent(gas)}`);
+      if (key) queryParts.push(`key=${encodeURIComponent(key)}`);
+      const shareUrl = `${location.origin}${location.pathname}${queryParts.length ? '?' + queryParts.join('&') : ''}`;
       navigator.clipboard.writeText(shareUrl).then(() => {
         showToast('🔗 已複製旅伴專屬分享連結，可直接貼進 LINE 群組', 'success');
       });
