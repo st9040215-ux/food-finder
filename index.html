@@ -114,7 +114,7 @@
     </section>
 
     <div class="flex items-center gap-2 text-xs">
-      <button id="findMissingHoursBtn" onclick="findMissingHours()" class="text-amber-300 underline">搜尋缺漏的營業時間</button>
+      <button id="findMissingHoursBtn" onclick="findMissingHours()" class="text-amber-300 underline">用 Google Maps 查營業時間</button>
       <span id="missingHoursProgress" aria-live="polite"></span>
     </div>
 
@@ -263,7 +263,7 @@
       </div>
 
       <div>
-        <button type="button" id="lookupHoursBtn" onclick="lookupHoursForForm()" class="text-sm text-amber-300 underline">搜尋這間分店的營業時間</button>
+        <button type="button" id="lookupHoursBtn" onclick="lookupHoursForForm()" class="text-sm text-amber-300 underline">查 Google Maps 分店與時間</button>
         <div id="lookupHoursResult" class="text-xs text-slate-300 whitespace-pre-line"></div>
       </div>
 
@@ -718,7 +718,7 @@
       if (item.hours) return item;
       const match = foundHours.get(String(item.id));
       if (!match || match.name !== item.name || match.region !== item.region || match.mapUrl !== item.googleMapUrl) return item;
-      return { ...item, hours: match.data.hours, closedDays: item.closedDays || match.data.closedDays, searchHours: true };
+      return { ...item, placesResult: match, hours: match.data.hours || '', closedDays: item.closedDays || match.data.closedDays, searchHours: true };
     }
 
     function evaluateOpenStatus(item) {
@@ -742,6 +742,17 @@
         };
       }
 
+      if (item.placesResult && !t.isSim && !closedStr) {
+        const { data, checkedAt } = item.placesResult;
+        const expires = Math.min(checkedAt + 900000, Date.parse(data.nextChange) || Infinity);
+        if (typeof data.openNow === 'boolean' && Date.now() < expires) {
+          return { code: data.openNow ? 'open' : 'closed', badge: data.openNow ? '🟢 Google Maps 營業中' : '🔴 Google Maps 休息中', color: 'text-slate-200', isOpen: data.openNow };
+        }
+      }
+      if (!hoursStr && item.placesResult) {
+        const candidates = item.placesResult.data.candidates;
+        return { code: 'unknown', badge: candidates?.length ? '📍 請點鉛筆選分店' : 'Google Maps 無時段資料', color: 'text-slate-300', isOpen: false };
+      }
       const rawSegments = hoursStr.split(/[|;；\n]+|\s+\/\s+/).map(s => s.trim()).filter(Boolean);
       const isDayClosed = day => checkSegmentDayOfWeek(closedStr, day) === 'match';
       const previous = new Date(Date.UTC(+t.year, t.monthNum - 1, t.dayNum - 1));
@@ -1407,7 +1418,7 @@
     async function findMissingHours() {
       const button = document.getElementById('findMissingHoursBtn');
       const progress = document.getElementById('missingHoursProgress');
-      const pending = state.items.filter(item => !item.hours && (item.region || item.googleMapUrl) && !withSearchHours(item).hours);
+      const pending = state.items.filter(item => !item.hours && !foundHours.has(String(item.id)));
       if (!state.gasUrl || !pending.length) {
         progress.textContent = state.gasUrl ? '目前沒有可查詢的缺漏店家。' : '請先連線 Apps Script。';
         return;
@@ -1420,12 +1431,11 @@
           progress.textContent = '搜尋中 ' + (checked + 1) + '/' + pending.length + '，已找到 ' + found + ' 間';
           const data = await requestRestaurantHours(item.name, item.region, item.googleMapUrl);
           checked++;
-          if (!data.hours) continue;
-          foundHours.set(String(item.id), { data, name: item.name, region: item.region, mapUrl: item.googleMapUrl });
-          found++;
+          foundHours.set(String(item.id), { data, name: item.name, region: item.region, mapUrl: item.googleMapUrl, checkedAt: Date.now() });
+          if (data.hours || typeof data.openNow === 'boolean') found++;
           renderList();
         }
-        progress.textContent = '已找到 ' + found + ' 間並已顯示時段。點「查看來源」可核對及儲存。';
+        progress.textContent = 'Google Maps 已回傳 ' + found + ' 間營業資訊。其餘請點鉛筆選分店或查看缺漏原因。';
       } catch (error) {
         progress.textContent = '已找到 ' + found + ' 間，搜尋中止：' + error.message;
       } finally {
@@ -1439,7 +1449,7 @@
       const name = document.getElementById('fName').value.trim();
       const region = document.getElementById('fRegion').value.trim();
       const mapUrl = document.getElementById('fGoogleMapUrl').value.trim();
-      if (!state.gasUrl || !name || (!region && !mapUrl)) {
+      if (!state.gasUrl || (!name && !mapUrl)) {
         output.textContent = '請先連線並填店名，以及分店地區或 Google Maps 連結。';
         return;
       }
@@ -1455,8 +1465,23 @@
             name !== document.getElementById('fName').value.trim() ||
             region !== document.getElementById('fRegion').value.trim() ||
             mapUrl !== document.getElementById('fGoogleMapUrl').value.trim()) return;
-        if (!data.hours) {
-          output.textContent = '找不到有來源且能對上分店的營業時間。';
+        if (data.candidates) {
+          output.textContent = data.candidates.length ? 'Google Maps：請選擇分店' : 'Google Maps 查無符合店家';
+          data.candidates.forEach(p => {
+            const pick = document.createElement('button');
+            pick.type = 'button';
+            pick.className = 'block text-left text-amber-300 underline mt-2';
+            pick.textContent = p.name + '　' + p.address;
+            pick.onclick = () => {
+              document.getElementById('fGoogleMapUrl').value = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p.name) + '&query_place_id=' + encodeURIComponent(p.id);
+              lookupHoursForForm();
+            };
+            output.appendChild(pick);
+          });
+          return;
+        }
+        if (!data.hours && typeof data.openNow !== 'boolean' && !data.closedDays) {
+          output.textContent = (data.address || '') + '　Google Maps 未提供營業時間';
           return;
         }
         output.textContent = [data.address, data.hours, data.closedDays].filter(Boolean).join('\n') + '\n';
@@ -1469,22 +1494,11 @@
           link.textContent = source.title;
           output.appendChild(link);
         });
-        const apply = document.createElement('button');
-        apply.type = 'button';
-        apply.className = 'block mt-2 text-amber-300 underline';
-        apply.textContent = '分店正確，採用搜尋結果';
-        apply.onclick = () => {
-          if (name !== document.getElementById('fName').value.trim() ||
-              region !== document.getElementById('fRegion').value.trim() ||
-              mapUrl !== document.getElementById('fGoogleMapUrl').value.trim()) {
-            output.textContent = '店家資料已變更，請重新搜尋。';
-            return;
-          }
-          document.getElementById('fHours').value = data.hours;
-          if (data.closedDays) document.getElementById('fClosedDays').value = data.closedDays;
-          apply.remove();
-        };
-        output.appendChild(apply);
+        if (formId) {
+          foundHours.set(formId, { data, name, region, mapUrl, checkedAt: Date.now() });
+          renderList();
+        }
+        output.appendChild(document.createTextNode('　儲存可記住分店連結。'));
       } catch (error) {
         output.textContent = error.message;
       } finally {
@@ -1791,7 +1805,7 @@
                 </div>
                 <div class="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
                   ${item.jpName ? `<span class="text-slate-300">${escapeHtml(item.jpName)}</span>` : ''}
-                  ${item.hours ? `<span>🕒 ${escapeHtml(item.hours)}${item.searchHours ? '（搜尋結果）' : ''}</span>` : ''}
+                  ${item.hours ? `<span>🕒 ${escapeHtml(item.hours)}${item.searchHours ? '（Google Maps 例行時段）' : ''}</span>` : ''}
                   ${item.closedDays ? `<span class="${isSuspended ? 'text-fuchsia-300 font-semibold' : ''}">📅 ${escapeHtml(item.closedDays)}</span>` : ''}
                   ${item.note ? `<span class="text-slate-300">・${escapeHtml(item.note)}</span>` : ''}
                 </div>
@@ -1828,7 +1842,7 @@
             </div>
 
             <div class="text-xs text-slate-300 space-y-1">
-              ${item.hours ? `<p>🕒 <span class="text-slate-400">營業：</span>${escapeHtml(item.hours)}${item.searchHours ? '（搜尋結果）' : ''}</p>` : ''}
+              ${item.hours ? `<p>🕒 <span class="text-slate-400">營業：</span>${escapeHtml(item.hours)}${item.searchHours ? '（Google Maps 例行時段）' : ''}</p>` : ''}
               ${item.closedDays ? `<p class="${isSuspended ? 'text-fuchsia-300 font-semibold' : ''}">📅 <span class="text-slate-400">公休／狀態：</span>${escapeHtml(item.closedDays)}</p>` : ''}
               ${item.note ? `<p>📝 <span class="text-slate-400">備註：</span>${escapeHtml(item.note)}</p>` : ''}
             </div>
