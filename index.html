@@ -379,12 +379,12 @@
       <div>
         <label class="block text-xs font-semibold text-slate-300 mb-1">3. Gemini API Key（免費層 gemini-3.5-flash-lite，免綁信用卡）</label>
         <input type="password" id="cfgApiKey" placeholder="AIzaSy..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500" />
-        <p class="mt-1 text-[11px] text-slate-400">按「儲存設定」時會自動同步金鑰與已記憶的 Google Maps 清單至 Apps Script。</p>
+        <p class="mt-1 text-[11px] text-slate-400">已與後端綁定，打開網頁或桌面版 App 時會自動從試算表後端同步金鑰。</p>
       </div>
 
       <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-3 space-y-2">
         <p class="text-xs text-slate-300 font-semibold">分享給旅伴（自動帶入連線設定）</p>
-        <p class="text-[11px] text-slate-400">旅伴點開此連結後會自動綁定同一份 Google 試算表與 API Key，加入桌面或書籤都會永久保留。</p>
+        <p class="text-[11px] text-slate-400">旅伴點開此連結後會自動綁定同一份 Google 試算表與 API Key。</p>
         <button type="button" onclick="copyShareLink()" class="w-full py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-amber-300 text-xs font-bold transition">
           🔗 複製旅伴專屬分享連結
         </button>
@@ -401,7 +401,7 @@
   <div id="toast" class="hidden fixed safe-toast left-1/2 -translate-x-1/2 z-50 max-w-md w-[90%] px-4 py-3 rounded-xl text-xs font-semibold shadow-2xl border transition-all"></div>
 
   <script>
-    // ====== 1. PWA Manifest 與圖示動態更新（改用 data: URI 讓 iOS 加入主畫面可讀取） ======
+    // ====== 1. PWA Manifest 與圖示動態更新 ======
     function updatePWAManifest() {
       const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#0f172a"/><text x="50" y="66" font-size="56" text-anchor="middle">🍜</text></svg>`;
       const iconUrl = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgIcon)));
@@ -421,7 +421,7 @@
         'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifest));
     }
 
-    // ====== 2. 狀態與設定管理（內建預設試算表連線網址，防止 iOS 桌面版變本機模式） ======
+    // ====== 2. 狀態與設定管理 ======
     const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzYiMpIHnARjxVnW3UQ0QCI1r9zBIRLIBYpDGVJbxcecbaa-DYya5hKSS_NaR-9q1tb/exec';
     const GEMINI_MODEL = 'gemini-3.5-flash-lite';
     const HEADERS = ['id', 'name', 'jpName', 'region', 'proposer', 'hours', 'closedDays', 'googleMapUrl', 'tabelogUrl', 'note', 'votes', 'visited'];
@@ -816,7 +816,7 @@
       };
     }
 
-    // ====== 4. Google 試算表雙向同步、永久清單管理與背景巡檢 ======
+    // ====== 4. Google 試算表雙向同步、永久清單管理與自動帶入 API Key ======
     function setSyncStatus(status, text) {
       const dot = document.getElementById('syncDot');
       const label = document.getElementById('syncText');
@@ -861,6 +861,16 @@
         if (payload && Array.isArray(payload.savedLists)) {
           state.savedLists = payload.savedLists;
           localStorage.setItem('ff_saved_lists_v2', JSON.stringify(state.savedLists));
+        }
+
+        // 自動從後端帶入已儲存的 Gemini API Key（解決 iOS 加入主畫面截斷網址參數的問題）
+        if (payload && payload.apiKey) {
+          const serverKey = String(payload.apiKey).trim();
+          if (serverKey && state.apiKey !== serverKey) {
+            state.apiKey = serverKey;
+            localStorage.setItem('ff_api_key', state.apiKey);
+            syncUrlQueryWithSettings();
+          }
         }
 
         state.items = rawRows.map((row, idx) => {
