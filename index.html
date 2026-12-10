@@ -50,7 +50,7 @@
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
               <h1 class="text-lg font-bold tracking-tight text-white leading-tight">食物找尋</h1>
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-semibold">同步地圖清單</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-semibold">每日自動更新</span>
             </div>
             <div class="flex items-center gap-1.5 text-xs text-slate-400 flex-wrap mt-0.5">
               <span id="liveClock" class="font-mono text-amber-400 font-semibold">--:--:--</span>
@@ -112,11 +112,6 @@
       </div>
       <div id="aiResultContent" class="text-sm text-slate-200 space-y-2.5 leading-relaxed"></div>
     </section>
-
-    <div class="flex items-center gap-2 text-xs">
-      <button id="findMissingHoursBtn" onclick="findMissingHours()" class="text-amber-300 underline">用 Google Maps 查營業時間</button>
-      <span id="missingHoursProgress" aria-live="polite"></span>
-    </div>
 
     <!-- 一鍵顯示所有食物清單 ＋ 匯入Google清單 ＋ 更新營業列 -->
     <div class="grid grid-cols-12 gap-1.5">
@@ -255,16 +250,11 @@
       <div>
         <label class="block text-xs text-slate-400 mb-1">店名或直接貼上 Google Maps 連結 *</label>
         <div class="flex gap-2">
-          <input type="text" id="fName" oninput="handleSmartPaste(this.value)" placeholder="輸入店名或貼上地圖連結，再按 讀取地圖店名" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
-          <button type="button" onclick="fillNameFromMap()" id="aiFillBtn" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 flex items-center gap-1 transition">
-            <span>✨ 讀取地圖店名</span>
+          <input type="text" id="fName" oninput="handleSmartPaste(this.value)" placeholder="輸入店名或貼上地圖連結，再按 AI 補齊" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
+          <button type="button" onclick="autoFillWithAI()" id="aiFillBtn" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 flex items-center gap-1 transition">
+            <span>✨ AI 補齊</span>
           </button>
         </div>
-      </div>
-
-      <div>
-        <button type="button" id="lookupHoursBtn" onclick="lookupHoursForForm()" class="text-sm text-amber-300 underline">查 Google Maps 分店與時間</button>
-        <div id="lookupHoursResult" class="text-xs text-slate-300 whitespace-pre-line"></div>
       </div>
 
       <div class="grid grid-cols-2 gap-2.5">
@@ -306,7 +296,7 @@
       </div>
 
       <div>
-        <label class="block text-xs text-slate-400 mb-1">Google Maps 連結（貼上後可直接按上方「✨ 讀取地圖店名」）</label>
+        <label class="block text-xs text-slate-400 mb-1">Google Maps 連結（貼上後可直接按上方「✨ AI 補齊」）</label>
         <input type="url" id="fGoogleMapUrl" placeholder="https://maps.app.goo.gl/..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500" />
       </div>
 
@@ -681,48 +671,16 @@
     }
 
     function checkSegmentDayOfWeek(seg, dayIdx) {
-      const label = seg.replace(/(?:、|，|,|及)\s*(?=[一二三四五六日天])/g, '週').split(/\d{1,2}[:：]\d{2}/)[0];
-      const names = ['日', '一', '二', '三', '四', '五', '六'];
-      const days = new Set();
-      if (/平日/.test(label)) [1, 2, 3, 4, 5].forEach(d => days.add(d));
-      if (/假日|週末|周末|六日/.test(label)) [0, 6].forEach(d => days.add(d));
-      const range = label.match(/(?:週|周|星期|禮拜)?([一二三四五六日天])\s*[至到~～–—-]\s*(?:週|周|星期|禮拜)?([一二三四五六日天])/);
-      if (range) {
-        const first = names.indexOf(range[1].replace('天', '日'));
-        const last = names.indexOf(range[2].replace('天', '日'));
-        for (let offset = 0; offset <= (last - first + 7) % 7; offset++) days.add((first + offset) % 7);
-      }
-      for (const match of label.matchAll(/(?:週|周|星期|禮拜)([一二三四五六日天]+)/g)) {
-        for (const name of match[1]) days.add(names.indexOf(name.replace('天', '日')));
-      }
-      for (const match of label.matchAll(/([日月火水木金土])曜/g)) days.add('日月火水木金土'.indexOf(match[1]));
-      for (const match of label.matchAll(/\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat)(?:day|sday|nesday|rsday|urday)?\b/gi)) {
-        days.add(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(match[1].toLowerCase()));
-      }
-      return days.size ? (days.has(dayIdx) ? 'match' : 'mismatch') : 'neutral';
-    }
-
-    function parseOpeningIntervals(hours) {
-      return Array.from(hours.matchAll(/(\d{1,2})[:：](\d{2})\s*[-~～–—]\s*(\d{1,2})[:：](\d{2})/g), match => {
-        const [, sh, sm, eh, em] = match;
-        if (+sh > 23 || +sm > 59 || +eh > 24 || +em > 59 || (+eh === 24 && +em !== 0)) return null;
-        const start = +sh * 60 + +sm;
-        let end = +eh * 60 + +em;
-        if (end === start) return null;
-        if (end < start) end += 1440;
-        return { start, end, rawStart: sh.padStart(2, '0') + ':' + sm, rawEnd: eh.padStart(2, '0') + ':' + em };
-      }).filter(Boolean).sort((a, b) => a.start - b.start);
-    }
-
-    function withSearchHours(item) {
-      if (item.hours) return item;
-      const match = foundHours.get(String(item.id));
-      if (!match || match.name !== item.name || match.region !== item.region || match.mapUrl !== item.googleMapUrl) return item;
-      return { ...item, placesResult: match, hours: match.data.hours || '', closedDays: item.closedDays || match.data.closedDays, searchHours: true };
+      const hasWeekday = /平日|週一[至~～-]週五|一[至~～-]五/.test(seg);
+      const hasWeekend = /假日|週末|六日|週六日|週六[、,及]週日/.test(seg);
+      if (!hasWeekday && !hasWeekend) return 'neutral';
+      const isWeekend = (dayIdx === 0 || dayIdx === 6);
+      if (hasWeekday && !isWeekend) return 'match';
+      if (hasWeekend && isWeekend) return 'match';
+      return 'mismatch';
     }
 
     function evaluateOpenStatus(item) {
-      item = withSearchHours(item);
       const t = getTargetTimeInfo();
       const closedStr = String(item.closedDays || '').trim();
       const hoursStr = String(item.hours || '').trim();
@@ -742,37 +700,32 @@
         };
       }
 
-      if (item.placesResult && !t.isSim && !closedStr) {
-        const { data, checkedAt } = item.placesResult;
-        const expires = Math.min(checkedAt + 900000, Date.parse(data.nextChange) || Infinity);
-        if (typeof data.openNow === 'boolean' && Date.now() < expires) {
-          return { code: data.openNow ? 'open' : 'closed', badge: data.openNow ? '🟢 Google Maps 營業中' : '🔴 Google Maps 休息中', color: 'text-slate-200', isOpen: data.openNow };
+      const dayTokens = [
+        ['日', '日曜', 'Sun'],
+        ['一', '月曜', 'Mon'],
+        ['二', '火曜', 'Tue'],
+        ['三', '水曜', 'Wed'],
+        ['四', '木曜', 'Thu'],
+        ['五', '金曜', 'Fri'],
+        ['六', '土曜', 'Sat']
+      ];
+      if (closedStr && !/無休|年中無休|無/.test(closedStr)) {
+        const todayKeys = dayTokens[t.dayIdx];
+        if (todayKeys.some(k => closedStr.includes(k))) {
+          return {
+            code: 'closed',
+            badge: `🔴 今日公休 (週${t.zhDay})`,
+            color: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+            isOpen: false
+          };
         }
       }
-      if (!hoursStr && item.placesResult) {
-        const candidates = item.placesResult.data.candidates;
-        return { code: 'unknown', badge: candidates?.length ? '📍 請點鉛筆選分店' : 'Google Maps 無時段資料', color: 'text-slate-300', isOpen: false };
+
+      if (!hoursStr) {
+        return { code: 'unknown', badge: '⚪ 未填時段', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
       }
+
       const rawSegments = hoursStr.split(/[|;；\n]+|\s+\/\s+/).map(s => s.trim()).filter(Boolean);
-      const isDayClosed = day => checkSegmentDayOfWeek(closedStr, day) === 'match';
-      const previous = new Date(Date.UTC(+t.year, t.monthNum - 1, t.dayNum - 1));
-      if (!isDayClosed(previous.getUTCDay())) {
-        const overnight = rawSegments
-          .filter(seg => ['none', 'active'].includes(checkSegmentDateRule(seg, previous.getUTCMonth() + 1, previous.getUTCDate()).state))
-          .filter(seg => checkSegmentDayOfWeek(seg, previous.getUTCDay()) !== 'mismatch')
-          .flatMap(parseOpeningIntervals)
-          .find(iv => iv.end > 1440 + t.totalMinutes);
-        if (overnight) {
-          const remain = overnight.end - 1440 - t.totalMinutes;
-          return { code: remain <= 60 ? 'closing' : 'open', badge: '🟢 跨午夜營業中 (至 ' + overnight.rawEnd + ')', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', isOpen: true };
-        }
-      }
-      if (isDayClosed(t.dayIdx)) {
-        return { code: 'closed', badge: '🔴 今日公休 (週' + t.zhDay + ')', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
-      }
-      if (!rawSegments.length) {
-        return { code: 'unknown', badge: '⚪ 營業時間待確認', color: 'bg-slate-700/60 text-slate-300 border-slate-600', isOpen: false };
-      }
       const evaluatedSegs = rawSegments.map(seg => ({
         seg,
         dateInfo: checkSegmentDateRule(seg, t.monthNum, t.dayNum),
@@ -812,7 +765,20 @@
         return { code: 'open', badge: '🟢 24小時營業', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', isOpen: true };
       }
 
-      const intervals = parseOpeningIntervals(effectiveHoursStr);
+      const regex = /(\d{1,2})[:：](\d{2})\s*[-~～–—]\s*(\d{1,2})[:：](\d{2})/g;
+      let match;
+      const intervals = [];
+      while ((match = regex.exec(effectiveHoursStr)) !== null) {
+        const start = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
+        let end = parseInt(match[3], 10) * 60 + parseInt(match[4], 10);
+        if (end <= start) end += 1440;
+        intervals.push({
+          start,
+          end,
+          rawStart: `${match[1].padStart(2, '0')}:${match[2]}`,
+          rawEnd: `${match[3].padStart(2, '0')}:${match[4]}`
+        });
+      }
 
       if (intervals.length === 0) {
         if (hasDateRules) {
@@ -823,7 +789,7 @@
 
       const nowMin = t.totalMinutes;
       for (const iv of intervals) {
-        const checkMin = nowMin;
+        const checkMin = (nowMin < iv.start && iv.end > 1440) ? nowMin + 1440 : nowMin;
         if (checkMin >= iv.start && checkMin < iv.end) {
           const remain = iv.end - checkMin;
           if (remain <= 60) {
@@ -841,9 +807,10 @@
         return { code: 'closed', badge: `🔴 尚未營業 (${nextShift.rawStart} 開門)`, color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', isOpen: false };
       }
 
+      const firstOpen = intervals[0]?.rawStart;
       return {
         code: 'closed',
-        badge: '🔴 今日已打烊',
+        badge: firstOpen ? `🔴 今日已打烊 (明日 ${firstOpen})` : '🔴 今日已打烊',
         color: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
         isOpen: false
       };
@@ -896,7 +863,6 @@
           localStorage.setItem('ff_saved_lists_v2', JSON.stringify(state.savedLists));
         }
 
-        // 自動從後端帶入已儲存的 Gemini API Key（解決 iOS 加入主畫面截斷網址參數的問題）
         if (payload && payload.apiKey) {
           const serverKey = String(payload.apiKey).trim();
           if (serverKey && state.apiKey !== serverKey) {
@@ -949,7 +915,7 @@
 
     async function pushToSheet(payload) {
       localStorage.setItem('ff_items', JSON.stringify(state.items));
-      if (!state.gasUrl) return false;
+      if (!state.gasUrl) return;
       setSyncStatus('loading', '寫入中...');
       try {
         const res = await fetch(state.gasUrl, {
@@ -957,17 +923,12 @@
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify(payload)
         });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const result = await res.json();
-        const expectedStatus = { add: 'added', update: 'updated', delete: 'deleted' }[payload.action];
-        if (result.status !== expectedStatus) throw new Error(result.error || '試算表未確認寫入');
-        setSyncStatus('ok', '已同步 (' + state.items.length + ')');
-        return true;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setSyncStatus('ok', `已同步 (${state.items.length})`);
       } catch (err) {
         console.error(err);
         setSyncStatus('error', '寫入失敗');
-        showToast('⚠️ 寫入試算表失敗：' + err.message, 'error');
-        return false;
+        showToast(`⚠️ 寫入試算表失敗：${err.message}`, 'error');
       }
     }
 
@@ -1017,26 +978,51 @@
       `).join('');
     }
 
-    async function persistSavedListsToCloud() {
+    async function persistSavedListsToCloud(extraPayload = {}) {
       localStorage.setItem('ff_saved_lists_v2', JSON.stringify(state.savedLists));
       renderSavedListsUI();
-      if (!state.gasUrl) return;
+      if (!state.gasUrl) return null;
       try {
-        await fetch(state.gasUrl, {
+        const res = await fetch(state.gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'saveMapLists', savedLists: state.savedLists })
+          body: JSON.stringify({
+            action: 'saveMapLists',
+            savedLists: state.savedLists,
+            ...extraPayload
+          })
         });
-      } catch (e) {}
+        return await res.json();
+      } catch (e) {
+        return null;
+      }
     }
 
     async function removeSavedList(idx) {
       const target = state.savedLists[idx];
       if (!target) return;
-      if (!confirm(`確定要移除「${target.owner} - ${target.title}」的清單連結嗎？（已匯入的餐廳會保留）`)) return;
+      if (!confirm(`確定要移除「${target.owner} - ${target.title}」的清單連結嗎？`)) return;
+
+      const alsoDeleteItems = confirm(
+        `是否要「順便清除」由【${target.owner}】匯入的餐廳資料？\n\n` +
+        `• 按「確定」：移除清單連結，並一併清除該清單匯入的餐廳（多人共有的店僅移除標記）\n` +
+        `• 按「取消」：只移除清單連結，保留所有餐廳資料`
+      );
+
       state.savedLists.splice(idx, 1);
-      await persistSavedListsToCloud();
-      showToast('🗑️ 已移除該清單連結', 'info');
+      const resData = await persistSavedListsToCloud({
+        removeOwnerItems: alsoDeleteItems,
+        removedOwner: target.owner || '',
+        removedUrl: target.url || ''
+      });
+
+      if (alsoDeleteItems) {
+        await syncFromSheet(false);
+        const count = resData?.removedItemsCount ?? 0;
+        showToast(`🗑️ 已移除清單連結，並同步清理 ${count} 筆餐廳資料`, 'info');
+      } else {
+        showToast('🗑️ 已移除該清單連結（餐廳資料已保留）', 'info');
+      }
     }
 
     async function syncSingleSavedList(idx, btnEl) {
@@ -1195,9 +1181,9 @@
           throw new Error('請先將新版 Apps Script 部署為「建立新版本」');
         }
         await syncFromSheet(false);
-        if (data?.status !== 'ok') throw new Error(data?.error || '同步失敗');
-        const added = data.listImportedCount || 0;
-        showToast('✅ 地圖清單同步完成，新增 ' + added + ' 間', 'success');
+        const addMsg = data.listImportedCount ? `、清單新增 ${data.listImportedCount} 間` : '';
+        const remMsg = data.listRemovedCount ? `、清單移除 ${data.listRemovedCount} 間` : '';
+        showToast(`✅ 巡檢完成（檢查 ${data.total ?? state.items.length} 間、營業更新 ${data.updatedCount ?? 0} 間${addMsg}${remMsg}）`, 'success');
       } catch (err) {
         showToast(`⚠️ 背景巡檢失敗：${err.message}`, 'error');
       } finally {
@@ -1224,8 +1210,7 @@
       if (data?.status === 'not_found') {
         throw new Error('Apps Script 尚未更新為新版（請至 Apps Script 點「管理部署作業 ＞ 建立新版本」）');
       }
-      if (data?.status !== 'ok') throw new Error(data?.error || '地圖連結解析失敗');
-      return { title: data.title || '' };
+      return { title: data?.title || '', desc: data?.description || '' };
     }
 
     // ====== 5. Google Maps / 即時公休直搜 / Tabelog 連結產生器 ======
@@ -1263,8 +1248,8 @@
         document.getElementById('fName').value = restText;
         showToast(
           restText
-            ? '📍 已分離店名與 Google Maps 連結，按「✨ 讀取地圖店名」即可完成'
-            : '📍 已歸類至 Google Maps 連結，直接按「✨ 讀取地圖店名」即可自動抓店名',
+            ? '📍 已分離店名與 Google Maps 連結，按「✨ AI 補齊」即可完成'
+            : '📍 已歸類至 Google Maps 連結，直接按「✨ AI 補齊」即可自動抓店名',
           'info'
         );
         return;
@@ -1381,128 +1366,65 @@
       }
     }
 
-    async function fillNameFromMap() {
-      const mapUrl = document.getElementById('fGoogleMapUrl').value.trim();
-      if (!mapUrl) {
-        showToast('請先貼上 Google Maps 店家連結', 'error');
-        return;
-      }
-      const btn = document.getElementById('aiFillBtn');
-      btn.disabled = true;
-      try {
-        const resolved = await resolveMapUrlViaGAS(mapUrl);
-        if (!resolved.title) throw new Error('無法確認店名，請開啟地圖連結核對分店');
-        const nameField = document.getElementById('fName');
-        if (!nameField.value.trim()) nameField.value = resolved.title;
-        showToast('地圖店名：' + resolved.title + '。請核對分店及營業時間。', 'info');
-      } catch (err) {
-        showToast(err.message, 'error');
-      } finally {
-        btn.disabled = false;
-      }
-    }
-
-    const foundHours = new Map();
-
-    async function requestRestaurantHours(name, region, mapUrl) {
-      const response = await fetch(state.gasUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'lookupHours', name, region, mapUrl })
-      });
-      const data = await response.json();
-      if (!response.ok || data.status !== 'ok') throw new Error(data.error || '請先部署新版 Apps Script');
-      return data;
-    }
-
-    async function findMissingHours() {
-      const button = document.getElementById('findMissingHoursBtn');
-      const progress = document.getElementById('missingHoursProgress');
-      const pending = state.items.filter(item => !item.hours && !foundHours.has(String(item.id)));
-      if (!state.gasUrl || !pending.length) {
-        progress.textContent = state.gasUrl ? '目前沒有可查詢的缺漏店家。' : '請先連線 Apps Script。';
-        return;
-      }
-      button.disabled = true;
-      let checked = 0;
-      let found = 0;
-      try {
-        for (const item of pending) {
-          progress.textContent = '搜尋中 ' + (checked + 1) + '/' + pending.length + '，已找到 ' + found + ' 間';
-          const data = await requestRestaurantHours(item.name, item.region, item.googleMapUrl);
-          checked++;
-          foundHours.set(String(item.id), { data, name: item.name, region: item.region, mapUrl: item.googleMapUrl, checkedAt: Date.now() });
-          if (data.hours || typeof data.openNow === 'boolean') found++;
-          renderList();
-        }
-        progress.textContent = 'Google Maps 已回傳 ' + found + ' 間營業資訊。其餘請點鉛筆選分店或查看缺漏原因。';
-      } catch (error) {
-        progress.textContent = '已找到 ' + found + ' 間，搜尋中止：' + error.message;
-      } finally {
-        button.disabled = false;
-      }
-    }
-
-    async function lookupHoursForForm() {
-      const button = document.getElementById('lookupHoursBtn');
-      const output = document.getElementById('lookupHoursResult');
-      const name = document.getElementById('fName').value.trim();
+    async function autoFillWithAI() {
+      let name = document.getElementById('fName').value.trim();
       const region = document.getElementById('fRegion').value.trim();
       const mapUrl = document.getElementById('fGoogleMapUrl').value.trim();
-      if (!state.gasUrl || (!name && !mapUrl)) {
-        output.textContent = '請先連線並填店名，以及分店地區或 Google Maps 連結。';
+
+      if (!name && !mapUrl) {
+        showToast('請先輸入餐廳名稱或貼上 Google Maps 連結再按 AI 補齊', 'error');
         return;
       }
-      button.disabled = true;
-      output.textContent = '正在搜尋分店地址和營業時間…';
-      const formId = document.getElementById('editId').value;
+
+      const btn = document.getElementById('aiFillBtn');
+      const oldText = btn.innerHTML;
+      btn.disabled = true;
+
       try {
-        const cached = foundHours.get(formId);
-        const data = cached && cached.name === name && cached.region === region && cached.mapUrl === mapUrl
-          ? cached.data
-          : await requestRestaurantHours(name, region, mapUrl);
-        if (formId !== document.getElementById('editId').value ||
-            name !== document.getElementById('fName').value.trim() ||
-            region !== document.getElementById('fRegion').value.trim() ||
-            mapUrl !== document.getElementById('fGoogleMapUrl').value.trim()) return;
-        if (data.candidates) {
-          output.textContent = data.candidates.length ? 'Google Maps：請選擇分店' : 'Google Maps 查無符合店家';
-          data.candidates.forEach(p => {
-            const pick = document.createElement('button');
-            pick.type = 'button';
-            pick.className = 'block text-left text-amber-300 underline mt-2';
-            pick.textContent = p.name + '　' + p.address;
-            pick.onclick = () => {
-              document.getElementById('fGoogleMapUrl').value = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p.name) + '&query_place_id=' + encodeURIComponent(p.id);
-              lookupHoursForForm();
-            };
-            output.appendChild(pick);
-          });
-          return;
+        let extraDesc = '';
+        if (!name && mapUrl) {
+          btn.innerHTML = '<span>📍 解析連結中...</span>';
+          const resolved = await resolveMapUrlViaGAS(mapUrl);
+          if (!resolved.title) {
+            throw new Error('Google 未公開此連結的標題文字，請在第一格手動輸入店名再按 AI 補齊');
+          }
+          name = resolved.title;
+          extraDesc = resolved.desc;
+          document.getElementById('fName').value = name.split('·')[0].trim();
         }
-        if (!data.hours && typeof data.openNow !== 'boolean' && !data.closedDays) {
-          output.textContent = (data.address || '') + '　Google Maps 未提供營業時間';
-          return;
+
+        btn.innerHTML = '<span>⏳ AI 補齊中...</span>';
+        const prompt = `請針對以下餐廳線索提供標準資訊，並回傳 JSON 物件：
+餐廳線索：${JSON.stringify(name)}
+補充描述：${JSON.stringify(extraDesc || '無')}
+地區提示：${JSON.stringify(region || '請從線索中的地址或知名分店判斷')}
+
+請輸出包含以下 6 個字串欄位的 JSON 物件：
+- "cleanName": 簡潔易讀的繁體中文或常用店名（去除地址與分隔符號，只保留純店名）
+- "jpName": 官方日文店名（若為台灣或非日本餐廳則填寫繁體中文全名）
+- "region": 所在城市或主要商圈（例如：札幌、小樽、比羅夫、俱知安、台北）
+- "hours": 常見營業時間（24小時制。若線索中包含起始日期如 12/12起 請保留在前方；若平假日不同請用 "平日 11:30-14:30, 17:00-21:00 | 六日 11:00-22:00" 格式）
+- "closedDays": 常見公休日（例如：週三、無休；若線索顯示暫停營業或臨時休業請寫「暫停營業」）
+- "note": 一句話必點招牌菜、排隊提醒或季節營業注意事項`;
+
+        const info = await callGeminiJson(prompt);
+
+        if (info.cleanName) {
+          document.getElementById('fName').value = info.cleanName;
         }
-        output.textContent = [data.address, data.hours, data.closedDays].filter(Boolean).join('\n') + '\n';
-        data.sources.forEach(source => {
-          const link = document.createElement('a');
-          link.href = source.url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.className = 'underline mr-2 break-all';
-          link.textContent = source.title;
-          output.appendChild(link);
-        });
-        if (formId) {
-          foundHours.set(formId, { data, name, region, mapUrl, checkedAt: Date.now() });
-          renderList();
-        }
-        output.appendChild(document.createTextNode('　儲存可記住分店連結。'));
-      } catch (error) {
-        output.textContent = error.message;
+        if (info.jpName && !document.getElementById('fJpName').value) document.getElementById('fJpName').value = info.jpName;
+        if (info.region && !document.getElementById('fRegion').value) document.getElementById('fRegion').value = info.region;
+        if (info.hours && !document.getElementById('fHours').value) document.getElementById('fHours').value = info.hours;
+        if (info.closedDays && !document.getElementById('fClosedDays').value) document.getElementById('fClosedDays').value = info.closedDays;
+        if (info.note && !document.getElementById('fNote').value) document.getElementById('fNote').value = info.note;
+
+        updateSuspendBtnUI();
+        showToast('✨ AI 已自動補齊店家資訊，請確認後儲存', 'success');
+      } catch (err) {
+        showToast(`AI 查詢失敗：${err.message}`, 'error');
       } finally {
-        button.disabled = false;
+        btn.disabled = false;
+        btn.innerHTML = oldText;
       }
     }
 
@@ -1522,9 +1444,9 @@
         ? `GPS座標 (${state.gps.lat.toFixed(4)}, ${state.gps.lng.toFixed(4)})`
         : (state.regionFilter !== 'all' ? `目前篩選地區：${state.regionFilter}` : '未指定 GPS');
 
-      const candidates = state.items.map(withSearchHours)
+      const candidates = state.items
         .map(it => ({ it, st: evaluateOpenStatus(it) }))
-        .filter(({ st }) => st.isOpen)
+        .filter(({ st }) => st.code !== 'suspended')
         .map(({ it, st }) => ({
           id: it.id,
           name: it.name,
@@ -1549,8 +1471,7 @@
 請回傳一個 JSON 陣列，每個元素包含 "id"（對應清單中的 id）與 "reason"（推薦原因，說明為何適合目前日期時間與地點、距離打烊時間或必點亮點）。`;
 
         const picks = await callGeminiJson(prompt);
-        const list = (Array.isArray(picks) ? picks : (picks?.recommendations || []))
-          .filter(p => candidates.some(candidate => String(candidate.id) === String(p?.id)));
+        const list = Array.isArray(picks) ? picks : (picks.recommendations || []);
 
         const box = document.getElementById('aiResultBox');
         const content = document.getElementById('aiResultContent');
@@ -1719,7 +1640,7 @@
       const showAllBtn = document.getElementById('showAllBtn');
       const showAllBtnText = document.getElementById('showAllBtnText');
 
-      let filtered = state.items.map(withSearchHours).map(item => ({ item, status: evaluateOpenStatus(item) }));
+      let filtered = state.items.map(item => ({ item, status: evaluateOpenStatus(item) }));
 
       if (state.proposerFilter !== 'all') {
         filtered = filtered.filter(x => extractProposerList(x.item.proposer).includes(state.proposerFilter));
@@ -1805,7 +1726,7 @@
                 </div>
                 <div class="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
                   ${item.jpName ? `<span class="text-slate-300">${escapeHtml(item.jpName)}</span>` : ''}
-                  ${item.hours ? `<span>🕒 ${escapeHtml(item.hours)}${item.searchHours ? '（Google Maps 例行時段）' : ''}</span>` : ''}
+                  ${item.hours ? `<span>🕒 ${escapeHtml(item.hours)}</span>` : ''}
                   ${item.closedDays ? `<span class="${isSuspended ? 'text-fuchsia-300 font-semibold' : ''}">📅 ${escapeHtml(item.closedDays)}</span>` : ''}
                   ${item.note ? `<span class="text-slate-300">・${escapeHtml(item.note)}</span>` : ''}
                 </div>
@@ -1815,7 +1736,7 @@
                 <a href="${getLiveSearchLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs" title="查今日公休">🔎</a>
                 <a href="${getTabelogLink(item)}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-orange-600/20 border border-orange-500/40 text-orange-300 text-xs" title="Tabelog">🍴</a>
                 <button onclick="voteItem('${escapeHtml(item.id)}')" class="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold">👍${item.votes}</button>
-                <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 text-slate-400 hover:text-white text-xs" title="編輯">${item.searchHours ? '查看來源' : '✏️'}</button>
+                <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 text-slate-400 hover:text-white text-xs" title="編輯">✏️</button>
               </div>
             </div>
           `;
@@ -1842,7 +1763,7 @@
             </div>
 
             <div class="text-xs text-slate-300 space-y-1">
-              ${item.hours ? `<p>🕒 <span class="text-slate-400">營業：</span>${escapeHtml(item.hours)}${item.searchHours ? '（Google Maps 例行時段）' : ''}</p>` : ''}
+              ${item.hours ? `<p>🕒 <span class="text-slate-400">營業：</span>${escapeHtml(item.hours)}</p>` : ''}
               ${item.closedDays ? `<p class="${isSuspended ? 'text-fuchsia-300 font-semibold' : ''}">📅 <span class="text-slate-400">公休／狀態：</span>${escapeHtml(item.closedDays)}</p>` : ''}
               ${item.note ? `<p>📝 <span class="text-slate-400">備註：</span>${escapeHtml(item.note)}</p>` : ''}
             </div>
@@ -1881,7 +1802,7 @@
 
               <div class="flex items-center gap-2 text-slate-400">
                 ${item.proposer ? `<span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">👤 ${escapeHtml(item.proposer)}</span>` : ''}
-                <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 hover:text-white" title="編輯">${item.searchHours ? '查看來源' : '✏️'}</button>
+                <button onclick="openEditModal('${escapeHtml(item.id)}')" class="p-1.5 hover:text-white" title="編輯">✏️</button>
                 <button onclick="deleteItem('${escapeHtml(item.id)}')" class="p-1.5 hover:text-rose-400" title="刪除">🗑️</button>
               </div>
             </div>
@@ -1898,8 +1819,14 @@
     }
 
     // ====== 9. 新增 / 編輯（含手動防重複檢查） / 投票 / 刪除 ======
+    function normalizeClientKey(str) {
+      return String(str || '')
+        .toLowerCase()
+        .replace(/[\s ・\-－—_()（）【】\[\]'"’‘]+/g, '')
+        .trim();
+    }
+
     function openAddModal() {
-      document.getElementById('lookupHoursResult').replaceChildren();
       document.getElementById('modalTitle').textContent = '新增想吃的食物／餐廳';
       document.getElementById('editId').value = '';
       ['fName', 'fJpName', 'fRegion', 'fHours', 'fClosedDays', 'fGoogleMapUrl', 'fTabelogUrl', 'fNote'].forEach(id => {
@@ -1911,7 +1838,6 @@
     }
 
     function openEditModal(id) {
-      document.getElementById('lookupHoursResult').replaceChildren();
       const item = state.items.find(x => String(x.id) === String(id));
       if (!item) return;
       document.getElementById('modalTitle').textContent = '編輯餐廳資訊';
@@ -1927,7 +1853,6 @@
       document.getElementById('fNote').value = item.note;
       updateSuspendBtnUI();
       document.getElementById('itemModal').classList.remove('hidden');
-      if (foundHours.has(String(id))) lookupHoursForForm();
     }
 
     function closeAddModal() {
@@ -1963,7 +1888,16 @@
       };
 
       if (!editId) {
-        const dup = fields.googleMapUrl && state.items.find(it => it.googleMapUrl === fields.googleMapUrl);
+        const k1 = normalizeClientKey(fields.name);
+        const k2 = normalizeClientKey(fields.jpName);
+        const dup = state.items.find(it => {
+          const ik1 = normalizeClientKey(it.name);
+          const ik2 = normalizeClientKey(it.jpName);
+          if (k1 && (ik1 === k1 || ik2 === k1)) return true;
+          if (k2 && (ik1 === k2 || ik2 === k2)) return true;
+          if (fields.googleMapUrl && it.googleMapUrl && fields.googleMapUrl === it.googleMapUrl) return true;
+          return false;
+        });
 
         if (dup) {
           closeAddModal();
@@ -1990,7 +1924,8 @@
         if (idx !== -1) {
           state.items[idx] = { ...state.items[idx], ...fields };
           renderAll();
-          if (await pushToSheet({ action: 'update', id: editId, fields })) showToast('✅ 已更新餐廳資訊', 'success');
+          await pushToSheet({ action: 'update', id: editId, fields });
+          showToast('✅ 已更新餐廳資訊', 'success');
         }
       } else {
         const newItem = {
@@ -2001,7 +1936,8 @@
         };
         state.items.unshift(newItem);
         renderAll();
-        if (await pushToSheet({ action: 'add', item: newItem })) showToast('✅ 已新增並同步至試算表', 'success');
+        await pushToSheet({ action: 'add', item: newItem });
+        showToast('✅ 已新增並同步至試算表', 'success');
       }
     }
 
@@ -2025,7 +1961,8 @@
       if (!confirm('確定要從清單與試算表刪除此筆資料嗎？')) return;
       state.items = state.items.filter(x => String(x.id) !== String(id));
       renderAll();
-      if (await pushToSheet({ action: 'delete', id })) showToast('🗑️ 已刪除該筆資料', 'info');
+      await pushToSheet({ action: 'delete', id });
+      showToast('🗑️ 已刪除該筆資料', 'info');
     }
 
     // ====== 10. 設定視窗與分享連結 ======
